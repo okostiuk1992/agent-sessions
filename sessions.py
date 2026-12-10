@@ -793,7 +793,7 @@ def _rows(sessions, in_project=False, group=""):
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
         when = s["updated"][:16].replace("T", " ")
         search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
-        first = f" title='First prompt: {html.escape(s['title'], quote=True)}'" if s["title"] != s["prompt"] else ""
+        first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
         wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
         if s["stalled"] and group != "stalled":
@@ -812,7 +812,7 @@ def _rows(sessions, in_project=False, group=""):
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
             f"<tr data-search='{search}'>"
-            f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'{first}>{html.escape(s['prompt'] or '(no prompt)')}</a>"
+            f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{question}{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
             f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")

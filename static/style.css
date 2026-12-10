@@ -37,3 +37,4 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 .md blockquote{border-left:3px solid var(--border);margin:6px 0;padding-left:10px;color:#c4c6ce}
 table.md{width:auto;table-layout:auto;margin:6px 0 10px;font-size:13px}table.md th,table.md td{width:auto!important;padding:5px 10px;border:1px solid var(--border)}table.md tr:hover td{background:none}
 .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}.actions .open{flex-direction:row}
+.title a.latest{font-weight:600}.title .first{color:var(--muted);font-size:13px}
