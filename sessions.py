@@ -639,7 +639,7 @@ def main_repo(root):
     return root.replace(HOME, "~")
 
 
-def _group(title, sessions, key, projects_of=None):
+def _group(title, sessions, key, projects_of=None, heading=True):
     """A collapsible group. With projects_of, rows are split under project
     headings; a chat listed under several projects appears under each."""
     if not sessions:
@@ -654,6 +654,8 @@ def _group(title, sessions, key, projects_of=None):
                        f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key, name)}</tbody></table></details>" for name, items in projects.items())
     else:
         body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
+    if not heading:  # a tab of its own already names the group
+        return body
     return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
 
 
@@ -709,17 +711,17 @@ def index_page(group, project=""):
         ("" if group == "all" else _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)]))
         + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
     if group == "review":
-        groups = (_group("Ready for review", reviews, "review", projects_of=lambda s: [project_of(s)])
+        groups = (_group("Ready for review", reviews, "review", projects_of=lambda s: [project_of(s)], heading=False)
                   or "<p class=muted>No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at.</p>")
     elif group == "archived":
-        groups = _group("Archived on this page", archived, "archived")
+        groups = _group("Archived", archived, "archived", heading=False)
     elif group == "prs":
         groups = _pr_table(prs)
     elif group == "waiting":
-        groups = (_group("Waiting for you", waiting, "waiting", projects_of=lambda s: [project_of(s)])
+        groups = (_group("Waiting for you", waiting, "waiting", projects_of=lambda s: [project_of(s)], heading=False)
                   or "<p class=muted>No chat is waiting for you.</p>")
     elif group == "work":
-        groups = (_group("Not pushed", unpushed, "work", projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])))
+        groups = (_group("Not pushed", unpushed, "work", projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])), heading=False)
                   or "<p class=muted>No chat has uncommitted or unpushed work.</p>")
     elif group == "all":
         groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
