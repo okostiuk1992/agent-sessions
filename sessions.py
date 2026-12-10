@@ -767,10 +767,11 @@ def _pr_table(prs):
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['title'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["title"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
-        draft += f" <span class='tag c-{pr['checks']}'>checks {pr['checks']}</span>" if pr["checks"] else ""
-        draft += f" <span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span>" if pr["review"] in PR_REVIEW else ""
+        # Under the title, which is cut to one line.
+        state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
+        state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
         rows.append(f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
-                    f"<div class=muted>{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
+                    f"<div class=muted>{state}{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
                     f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
     return f"<table class=prs><thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
 
