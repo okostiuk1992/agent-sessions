@@ -194,7 +194,35 @@ def antigravity_sessions():
     return list(found.values())
 
 
-def all_sessions():
+# --- Archive --------------------------------------------------------------
+HIDDEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archived.json")
+
+
+def hidden():
+    """Chats archived on this page ("tool:id"): Claude Code and Antigravity have no archive command."""
+    try:
+        return set(json.load(open(HIDDEN_FILE)))
+    except (OSError, ValueError):
+        return set()
+
+
+def set_hidden(key, hide):
+    keys = hidden()
+    keys.add(key) if hide else keys.discard(key)
+    with open(HIDDEN_FILE, "w") as f:
+        json.dump(sorted(keys), f)
+
+
+def archive(s):
+    """Archive a chat: with `codex archive` for Codex, on this page for the rest."""
+    if s["tool"] == "codex":
+        if subprocess.run(["codex", "archive", s["id"]], capture_output=True).returncode == 0:
+            _cache.clear()  # its file moved to ~/.codex/archived_sessions
+            return
+    set_hidden(f"{s['tool']}:{s['id']}", True)
+
+
+def all_sessions(include_archived=False):
     """Chats with activity in the last day, newest first. Machinist jobs are left out."""
     now = time.time()
     sessions = []
@@ -211,7 +239,10 @@ def all_sessions():
     except (OSError, sqlite3.Error, ValueError):
         pass
     records = desktop_records()
-    sessions = [s for s in sessions if s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
+    archived = hidden()
+    for s in sessions:
+        s["archived"] = f"{s['tool']}:{s['id']}" in archived
+    sessions = [s for s in sessions if (include_archived or not s["archived"]) and s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
                 and not (records.get(s["id"]) or {}).get("isArchived")]
     for s in sessions:
         s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
@@ -443,6 +474,8 @@ def page(title, body):
     return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{body}</main></body></html>"
 
 
+ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on this page (Claude Code has no archive command)",
+                "agy": "Hide on this page (Antigravity has no archive command)"}
 APP_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
 
 
@@ -451,7 +484,10 @@ def open_form(s):
               f"<input type=hidden name=id value='{html.escape(s['id'])}'>")
     return (f"<form method=post action=/open class=open>{hidden}"
             f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
-            f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button></form>")
+            f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
+            + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
+               f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>Archive</button>")
+            + "</form>")
 
 
 def _work_badge(w):
@@ -519,15 +555,21 @@ def _pr_group(repo, items):
 
 
 def index_page(group):
-    sessions = all_sessions()
-    if group not in HARNESSES and group != "prs":
+    everything = all_sessions(include_archived=True)
+    sessions = [s for s in everything if not s["archived"]]
+    archived = [s for s in everything if s["archived"]]
+    if group not in HARNESSES and group not in ("prs", "archived"):
         group = "all"
     tabs = [("all", "All", len(sessions))] + [(k, v, sum(s["tool"] == k for s in sessions)) for k, v in HARNESSES.items()]
     tabs.append(("prs", "Pull requests", "…" if _open_prs is None else len(_open_prs)))
+    if archived or group == "archived":
+        tabs.append(("archived", "Archived", len(archived)))
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
-    groups = "" if group == "prs" else _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting")
-    if group == "prs":
+    groups = "" if group in ("prs", "archived") else _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting")
+    if group == "archived":
+        groups = _group("Archived on this page", archived, "archived")
+    elif group == "prs":
         groups = _pr_table()
     elif group == "all":
         groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active")
@@ -553,8 +595,8 @@ setInterval(()=>{{if(!q.value&&document.visibilityState==='visible')location.rel
     return page("Agent sessions", body)
 
 
-def find(tool, sid):
-    return next((s for s in all_sessions() if s["tool"] == tool and s["id"] == sid), None)
+def find(tool, sid, include_archived=False):
+    return next((s for s in all_sessions(include_archived) if s["tool"] == tool and s["id"] == sid), None)
 
 
 def session_page(s):
@@ -583,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             return self._send(200, index_page(qs.get("g", "all")))
         if url.path == "/s":
-            s = find(qs.get("tool"), qs.get("id"))
+            s = find(qs.get("tool"), qs.get("id"), include_archived=True)
             return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))
         self._send(404, "not found", "text/plain")
 
@@ -594,9 +636,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(min(length, 4096)).decode()).items()}
-        s = find(form.get("tool"), form.get("id"))
+        s = find(form.get("tool"), form.get("id"), include_archived=True)
         if not s:
             return self._send(404, "no such session", "text/plain")
+        back = [("Location", self.headers.get("Referer") or "/")]
+        if self.path == "/archive":
+            archive(s)
+            return self._send(303, "", headers=back)
+        if self.path == "/unarchive":
+            set_hidden(f"{s['tool']}:{s['id']}", False)
+            return self._send(303, "", headers=back)
+        if self.path != "/open":
+            return self._send(404, "not found", "text/plain")
         # Prefer the harness's own app; use Terminal when asked, or when the app cannot show this chat.
         if form.get("where") == "terminal" or not open_in_app(s):
             open_in_terminal(resume_command(s))
