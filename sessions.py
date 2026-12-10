@@ -457,8 +457,9 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}th:nth-child(2){wid
 tr:hover td{background:var(--panel)}.title,.title div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}td:nth-child(2) .muted{overflow-wrap:anywhere}.title a{text-decoration:none}
 .muted{color:var(--muted);font-size:12px}.tag{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--border);font-size:12px;white-space:nowrap}
 table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.prs td:nth-child(2) .title{margin:2px 0}
-.proj h3{font-size:14px;font-weight:600;color:#e6e7eb;margin:16px 0 4px;padding:7px 12px;background:var(--panel);border-left:3px solid var(--accent);border-radius:6px}
-.proj h3 .muted{font-weight:400}details[data-key=work] .proj h3{border-left-color:#e07ad8}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
+.proj>summary{padding:0;margin:12px 0 4px;display:flex;align-items:center;gap:0;padding:7px 12px;background:var(--panel);border-left:3px solid var(--accent);border-radius:6px}
+.proj h3{font-size:14px;font-weight:600;color:#e6e7eb;margin:0;display:inline}.proj:not([open])>summary{margin-bottom:0}
+.proj h3 .muted{font-weight:400}details[data-key=work] .proj>summary{border-left-color:#e07ad8}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
@@ -553,8 +554,9 @@ def _group(title, sessions, key, projects_of=None):
         for s in sessions:
             for name in projects_of(s):
                 projects.setdefault(name, []).append(s)
-        body = "".join(f"<div class=proj><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3>"
-                       f"<table>{TABLE_HEAD}<tbody>{_rows(items)}</tbody></table></div>" for name, items in projects.items())
+        body = "".join(f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
+                       f"<summary><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3></summary>"
+                       f"<table>{TABLE_HEAD}<tbody>{_rows(items)}</tbody></table></details>" for name, items in projects.items())
     else:
         body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions)}</tbody></table>"
     return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
@@ -618,7 +620,7 @@ def index_page(group):
 const q=document.getElementById('q');
 q.addEventListener('input',()=>{{const t=q.value.toLowerCase();for(const s of document.querySelectorAll('details')){{let n=0;
 for(const r of s.querySelectorAll('tbody tr')){{r.hidden=!r.dataset.search.includes(t);n+=!r.hidden;}}s.hidden=n===0;if(t)s.open=true;}}
-for(const p of document.querySelectorAll('.proj'))p.hidden=!p.querySelector('tbody tr:not([hidden])');}});
+}});
 // Remember which groups you opened or closed, and refresh every 30 s while you are not searching.
 const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{{}}');
 for(const d of document.querySelectorAll('details')){{if(d.dataset.key in saved)d.open=saved[d.dataset.key];
