@@ -269,15 +269,35 @@ HIDDEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archived
 
 
 def hidden():
-    """Chats archived on this page ("tool:id"): Claude Code and Antigravity have no archive command."""
-    return set(_read_json(HIDDEN_FILE) or [])
+    """Chats archived on this page, "tool:id" -> when: Claude Code and
+    Antigravity have no archive command. An older file is a plain list with
+    no times: its chats count as archived long ago."""
+    keys = _read_json(HIDDEN_FILE) or {}
+    return keys if isinstance(keys, dict) else dict.fromkeys(keys, 0)
+
+
+def _save_hidden(keys):
+    with open(HIDDEN_FILE, "w") as f:
+        json.dump(dict(sorted(keys.items())), f, indent=0)
 
 
 def set_hidden(key, hide):
     keys = hidden()
-    keys.add(key) if hide else keys.discard(key)
-    with open(HIDDEN_FILE, "w") as f:
-        json.dump(sorted(keys), f)
+    if hide:
+        keys[key] = time.time()
+    else:
+        keys.pop(key, None)
+    _save_hidden(keys)
+
+
+def prune_hidden(keys, present):
+    """Forget chats archived more than a day ago that no longer show up:
+    they have left the page anyway. Returns the keys kept."""
+    cutoff = time.time() - RECENT
+    kept = {k: at for k, at in keys.items() if at > cutoff or k in present}
+    if kept != keys:
+        _save_hidden(kept)
+    return kept
 
 
 def archive(s):
@@ -306,7 +326,7 @@ def all_sessions():
     except (OSError, sqlite3.Error, ValueError):
         pass
     records = desktop_records()
-    archived = hidden()
+    archived = prune_hidden(hidden(), {f"{s['tool']}:{s['id']}" for s in sessions})
     for s in sessions:
         s["archived"] = f"{s['tool']}:{s['id']}" in archived
     sessions = [s for s in sessions if s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]

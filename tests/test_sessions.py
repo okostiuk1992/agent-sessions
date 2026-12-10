@@ -143,6 +143,26 @@ class AntigravitySummary(unittest.TestCase):
         self.assertFalse(m.awaits_approval(b"\x0a\x05ab"))  # cut short
 
 
+class Archive(unittest.TestCase):
+    def setUp(self):
+        self.old = m.HIDDEN_FILE
+        m.HIDDEN_FILE = os.path.join(TMP.name, "archived.json")
+        self.addCleanup(setattr, m, "HIDDEN_FILE", self.old)
+
+    def test_old_list_file_still_reads(self):
+        with open(m.HIDDEN_FILE, "w") as f:
+            json.dump(["claude:a"], f)
+        self.assertEqual(m.hidden(), {"claude:a": 0})
+        self.assertEqual(m.prune_hidden(m.hidden(), {"claude:a"}), {"claude:a": 0})  # still on the page: kept
+
+    def test_prune_drops_only_old_and_gone(self):
+        day = time.time() - m.RECENT - 60
+        keys = {"claude:old-gone": day, "claude:old-here": day, "claude:new": time.time()}
+        kept = m.prune_hidden(keys, {"claude:old-here"})
+        self.assertEqual(sorted(kept), ["claude:new", "claude:old-here"])
+        self.assertEqual(sorted(m.hidden()), ["claude:new", "claude:old-here"])
+
+
 class Notices(unittest.TestCase):
     def test_pull_request_alerts(self):
         pr = {"repo": "o/r", "number": 7, "title": "Fix", "checks": "failing", "review": "CHANGES_REQUESTED"}
