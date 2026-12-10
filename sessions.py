@@ -659,7 +659,7 @@ def index_page(group):
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
     groups = "" if group in ("review", "prs", "archived") else (
-        _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)])
+        ("" if group == "all" else _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)]))
         + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
     if group == "review":
         groups = (_group("Ready for review", reviews, "review", projects_of=lambda s: [project_of(s)])
@@ -669,7 +669,7 @@ def index_page(group):
     elif group == "prs":
         groups = _pr_table()
     elif group == "all":
-        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"] and not s["review"]], "active", projects_of=lambda s: [project_of(s)])
+        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
         groups += _group("Not pushed", [s for s in sessions if s["work"]], "work",
                          projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])))
     else:
