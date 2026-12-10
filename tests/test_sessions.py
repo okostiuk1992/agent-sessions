@@ -148,6 +148,17 @@ class Markdown(unittest.TestCase):
         self.assertLess(page.index("bravo"), page.index("two"))
 
 
+class Projects(unittest.TestCase):
+    def test_labels_tell_same_names_apart(self):
+        self.assertEqual(m.project_labels(["~/work/api", "~/home/api", "~/x/web"]),
+                         {"~/work/api": "api (work)", "~/home/api": "api (home)", "~/x/web": "web"})
+
+    def test_html_leads_with_the_name(self):
+        out = m.project_html("~/code/<app>")
+        self.assertIn("<b class=pname>&lt;app&gt;</b> <span class=muted>~/code</span>", out)
+        self.assertEqual(out, m.project_html("~/code/<app>"))  # same colour every time
+
+
 class Checks(unittest.TestCase):
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}

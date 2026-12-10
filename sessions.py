@@ -16,6 +16,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import zlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -813,13 +814,34 @@ def _rows(sessions, in_project=False, group=""):
         rows.append(
             f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
-            f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{question}{labels}</td>"
+            f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
             f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
 
 
 TABLE_HEAD = "<thead><tr><th>Prompt</th><th>Harness · model</th><th>Last active</th><th></th></tr></thead>"
+
+
+_labels = {}  # project -> its short name, set from every project on the page
+
+
+def project_labels(projects):
+    """Each project's folder name; when two share one, the parent folder
+    tells them apart: "api (work)"."""
+    names = {}
+    for p in projects:
+        names.setdefault(os.path.basename(p) or p, []).append(p)
+    return {p: name if len(same) == 1 else f"{name} ({os.path.basename(os.path.dirname(p))})"
+            for name, same in names.items() for p in same}
+
+
+def project_html(p, parent=True):
+    """A project's coloured dot and name, its parent folder after it in grey."""
+    hue = zlib.crc32(p.encode()) % 360
+    folder = f" <span class=muted>{html.escape(os.path.dirname(p))}</span>" if parent and "/" in p else ""
+    return (f"<span class=pdot style='--c:hsl({hue} 65% 62%)'></span>"
+            f"<b class=pname>{html.escape(_labels.get(p) or os.path.basename(p) or p)}</b>{folder}")
 
 
 def project_of(s):
@@ -852,7 +874,7 @@ def _group(title, sessions, key, projects_of=None, heading=True):
         # Newest activity first, whatever order the chats came in.
         projects = dict(sorted(projects.items(), key=lambda item: max(c["ts"] for c in item[1]), reverse=True))
         body = "".join(f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
-                       f"<summary><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3></summary>"
+                       f"<summary><h3>{project_html(name)} <span class=count>{len(items)}</span></h3></summary>"
                        f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table></details>" for name, items in projects.items())
     else:
         body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
@@ -911,6 +933,7 @@ def index_page(group, project=""):
         for name in projects_of_chat(s):
             latest[name] = max(latest.get(name, 0), s["ts"])
     all_projects = sorted(latest, key=latest.get, reverse=True)
+    _labels.update(project_labels(all_projects))
     if project not in all_projects:
         project = ""
     if project:  # the header's project filter applies to every tab
@@ -943,9 +966,9 @@ def index_page(group, project=""):
         groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"
     # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
     shown_projects = [n for i, n in enumerate(all_projects) if i < 5 or n == project]
-    option = lambda name, extra="": f"<option{' selected' if name == project else ''}{extra}>{html.escape(name)}</option>"
+    option = lambda name: f"<option value='{html.escape(name, quote=True)}'{' selected' if name == project else ''}>{html.escape(_labels[name])}</option>"
     options = "".join(option(n) for n in shown_projects)
-    more = [n for n in all_projects if n not in shown_projects]
+    more = [(n, _labels[n]) for n in all_projects if n not in shown_projects]
     if more:
         options += f"<option value=__more>More projects… ({len(more)})</option>"
     picker = (f"<select id=proj title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"

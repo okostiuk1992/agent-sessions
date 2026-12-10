@@ -2,7 +2,7 @@ const q=document.getElementById('q');
 const proj=document.getElementById('proj');
 // The project choice is kept in a cookie, so every tab and refresh uses it.
 proj.addEventListener('change',()=>{
-if(proj.value==='__more'){const m=proj.querySelector('[value=__more]');for(const n of JSON.parse(proj.dataset.more))proj.add(new Option(n,n),m);m.remove();
+if(proj.value==='__more'){const m=proj.querySelector('[value=__more]');for(const [v,l] of JSON.parse(proj.dataset.more))proj.add(new Option(l,v),m);m.remove();
 proj.value=document.cookie.match(/project=([^;]*)/)?decodeURIComponent(RegExp.$1):'';try{proj.showPicker();}catch(e){}return;}
 document.cookie='project='+encodeURIComponent(proj.value)+';path=/;max-age=31536000;samesite=strict';location.reload();});
 function filter(){const t=q.value.toLowerCase();

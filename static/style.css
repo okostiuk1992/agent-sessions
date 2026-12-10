@@ -38,3 +38,5 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
 table.md{width:auto;table-layout:auto;margin:6px 0 10px;font-size:13px}table.md th,table.md td{width:auto!important;padding:5px 10px;border:1px solid var(--border)}table.md tr:hover td{background:none}
 .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}.actions .open{flex-direction:row}
 .title a.latest{font-weight:600}.title .first{color:var(--muted);font-size:13px}
+.pdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);margin-right:7px;vertical-align:1px}.pname{font-weight:600;color:#e6e7eb}.proj h3 .muted{font-size:12px;margin-left:4px}.proj h3 .count{color:var(--muted);font-weight:400;margin-left:8px}
+.pchip{display:inline-block;margin-right:8px}.pchip .pname{font-weight:500;color:#c4c6ce}
