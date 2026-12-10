@@ -896,8 +896,10 @@ def _pr_table(prs):
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
     if not prs:
         return "<p class=muted>None of your chats from the last 24 hours has an open pull request of yours.</p>"
-    groups = {}  # "owner/repo" -> its rows, newest pull request first
-    for pr, chats in prs:
+    groups = {}  # "owner/repo" -> its rows; repositories, rows and chats by newest chat activity first
+    for pr, chats in sorted(prs, key=lambda item: max(c["ts"] for c in item[1]), reverse=True):
+        chats = sorted(chats, key=lambda c: c["ts"], reverse=True)
+        when = chats[0]["updated"]
         links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['prompt'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["prompt"] for c in chats)]).lower(), quote=True)
@@ -906,9 +908,9 @@ def _pr_table(prs):
         state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
         row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
                f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
-               f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
+               f"<td>{links}</td><td class=muted>{when[:10]}<br>{when[11:16]}</td></tr>")
         groups.setdefault(pr["repo"], []).append(row)
-    head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead>"
+    head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Last chat</th></tr></thead>"
     return "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
                    for p, rows in groups.items())
 
