@@ -96,9 +96,13 @@ def _iso(value):
 
 
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
+def _new_session(tool, path, sid=""):
+    return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
+            "prs": set(), "edited": {}, "updated": _iso(os.path.getmtime(path))}
+
+
 def parse_claude(path):
-    s = {"tool": "claude", "id": os.path.basename(path)[:-6], "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": {},
-         "updated": _iso(os.path.getmtime(path))}
+    s = _new_session("claude", path, os.path.basename(path)[:-6])
     for line in open(path, encoding="utf-8", errors="replace"):
         s["prs"].update(PR_URL.findall(line))
         try:
@@ -142,8 +146,7 @@ def parse_claude(path):
 
 # --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl -------------------
 def parse_codex(path):
-    s = {"tool": "codex", "id": "", "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": {},
-         "updated": _iso(os.path.getmtime(path))}
+    s = _new_session("codex", path)
     for line in open(path, encoding="utf-8", errors="replace"):
         s["prs"].update(PR_URL.findall(line))
         try:
@@ -610,7 +613,7 @@ def _work_badge(w):
     return f"<span class=work title='{html.escape(files, quote=True)}'>{html.escape(where)}: {', '.join(parts)}</span>"
 
 
-def _rows(sessions, in_project=False, group="", project=None):
+def _rows(sessions, in_project=False, group=""):
     """Table rows. Under a project heading the folder is not repeated, and a
     group's own state (such as Ready for review) is not repeated on each row."""
     rows = []
@@ -625,7 +628,7 @@ def _rows(sessions, in_project=False, group="", project=None):
         labels = "".join(_work_badge(w) for w in s["work"])
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
-            f"<tr data-search='{search}' data-project='{html.escape(project or project_of(s), quote=True)}'>"
+            f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['title'] or '(no prompt)')}</a>"
             f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
@@ -667,7 +670,7 @@ def _group(title, sessions, key, projects_of=None, heading=True):
         projects = dict(sorted(projects.items(), key=lambda item: max(c["ts"] for c in item[1]), reverse=True))
         body = "".join(f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
                        f"<summary><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3></summary>"
-                       f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key, name)}</tbody></table></details>" for name, items in projects.items())
+                       f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table></details>" for name, items in projects.items())
     else:
         body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
     if not heading:  # a tab of its own already names the group
@@ -686,7 +689,7 @@ def _pr_table(prs):
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['title'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["title"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
-        rows.append(f"<tr data-search='{search}' data-project='{html.escape(pr['repo'], quote=True)}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
+        rows.append(f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
                     f"<div class=muted>{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
                     f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
     return f"<table class=prs><thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
