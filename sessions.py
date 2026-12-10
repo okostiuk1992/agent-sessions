@@ -771,6 +771,8 @@ with open(os.path.join(STATIC, "style.css")) as _f:
     CSS = _f.read()
 with open(os.path.join(STATIC, "page.js")) as _f:
     JS = _f.read()
+with open(os.path.join(STATIC, "collapse.js")) as _f:
+    COLLAPSE = "<button id=collapse type=button class=alt></button>", f"<script>{_f.read()}</script>"  # button, script
 
 
 def page(title, body):
@@ -1028,9 +1030,9 @@ def index_page(group, project=""):
               f"<option value=''>All projects</option>{options}</select>")
     body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{picker}</header>
 <nav class=tabs>{nav}</nav>
-<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus></div>
+<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus>{COLLAPSE[0]}</div>
 {groups}
-<script>{JS}</script>"""
+<script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
 
 
@@ -1137,7 +1139,7 @@ def session_page(s, open_turns=3):
     body = f"""<p><a href=/>← All sessions</a></p><h1>{html.escape(s['title'] or '(no prompt)')}</h1>
 <p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 <div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>{note}
-<p class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</p>{''.join(blocks)}"""
+<div class=bar><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{COLLAPSE[1]}"""
     return page(s["title"] or "Session", body)
 
 
