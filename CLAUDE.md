@@ -1,0 +1,22 @@
+# Agent sessions
+
+A local page (`sessions.py`, port 7340) for Claude Code, Codex and Antigravity chats from the last 24 hours.
+
+- Python standard library only. External commands: `git`, `gh`, `osascript`, `open`.
+- Test: `python3 -m unittest discover tests`. Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
+- After a change, restart the server: it does not reload code.
+
+## Where the data comes from
+
+| Harness | Source | Notes |
+|---|---|---|
+| Claude Code | `~/.claude/projects/<project>/<session>.jsonl` | `isSidechain` lines are sub-agents. The `*wrap_up` tool's `ask` is a question for the user. |
+| Claude desktop app | `~/Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json` | Keyed by `cliSessionId`. Uses `postTurnSummary.status_category` (`blocked`, `review_ready`), and only when `postTurnSummaryFor == lastAssistantUuid`. Also `interruptedAwaitingPerson` and `isArchived`. |
+| Codex | `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` | `session_meta.parent_thread_id` marks a sub-agent thread. Edits come from `*** Update/Add/Delete File:` lines in patches. |
+| Antigravity | `~/.gemini/antigravity{,-cli}/conversation_summaries.db` | Summaries only: transcripts are protobuf. It cannot tell which files a chat edited, so it claims the changes in its project that no other chat claims. |
+
+## How it works
+
+- A watcher thread rebuilds `snapshot()` every 30 s and sends notifications. Pages read the snapshot and do not rescan.
+- `gh` runs from `~`: inside a repository it takes its host from the git remote, and SSH host aliases break it. Each of the user's `gh` accounts is tried in turn.
+- `archived.json` holds chats hidden on this page (Claude Code and Antigravity have no archive command). It is git-ignored.
