@@ -48,6 +48,11 @@ def _cached(path, parse):
     return session
 
 
+def _lines(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        yield from f
+
+
 def _text(content):
     """Plain text of a message's content, skipping tool calls and results."""
     if isinstance(content, str):
@@ -103,7 +108,7 @@ def _new_session(tool, path, sid=""):
 
 def parse_claude(path):
     s = _new_session("claude", path, os.path.basename(path)[:-6])
-    for line in open(path, encoding="utf-8", errors="replace"):
+    for line in _lines(path):
         s["prs"].update(PR_URL.findall(line))
         try:
             d = json.loads(line)
@@ -147,7 +152,7 @@ def parse_claude(path):
 # --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl -------------------
 def parse_codex(path):
     s = _new_session("codex", path)
-    for line in open(path, encoding="utf-8", errors="replace"):
+    for line in _lines(path):
         s["prs"].update(PR_URL.findall(line))
         try:
             d = json.loads(line)
@@ -218,10 +223,7 @@ HIDDEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archived
 
 def hidden():
     """Chats archived on this page ("tool:id"): Claude Code and Antigravity have no archive command."""
-    try:
-        return set(json.load(open(HIDDEN_FILE)))
-    except (OSError, ValueError):
-        return set()
+    return set(_read_json(HIDDEN_FILE) or [])
 
 
 def set_hidden(key, hide):
@@ -573,7 +575,8 @@ def open_in_terminal(command):
 
 def _read_json(path):
     try:
-        return json.load(open(path))
+        with open(path) as f:
+            return json.load(f)
     except (OSError, ValueError):
         return None
 

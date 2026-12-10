@@ -1,0 +1,120 @@
+"""Run: python3 -m unittest discover tests"""
+import json
+import os
+import sys
+import tempfile
+import time
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import sessions as m  # noqa: E402
+
+
+TMP = tempfile.TemporaryDirectory()
+
+
+def tearDownModule():
+    TMP.cleanup()
+
+
+def transcript(lines):
+    path = tempfile.mktemp(".jsonl", dir=TMP.name)
+    with open(path, "w") as f:
+        f.write("\n".join(json.dumps(line) for line in lines))
+    return path
+
+
+def claude(role, content, stop=None, ts="2026-12-10T10:00:00Z"):
+    message = {"content": content}
+    if role == "assistant":
+        message.update(model="claude-test", stop_reason=stop)
+    return {"type": role, "cwd": "/work", "timestamp": ts, "message": message}
+
+
+def tool_use(name, call="t1", **args):
+    return {"type": "tool_use", "id": call, "name": name, "input": args}
+
+
+def tool_result(call="t1"):
+    return [{"type": "tool_result", "tool_use_id": call}]
+
+
+class ClaudeTranscript(unittest.TestCase):
+    def test_finished_turn_with_edit(self):
+        s = m.parse_claude(transcript([
+            claude("user", "Fix the bug\nmore detail"),
+            claude("assistant", [tool_use("Edit", file_path="/work/a.py")], "tool_use", "2026-12-10T10:00:05Z"),
+            claude("user", tool_result()),
+            claude("assistant", [{"type": "text", "text": "Done."}], "end_turn", "2026-12-10T10:00:09Z"),
+        ]))
+        self.assertFalse(s["turn_open"])
+        self.assertEqual(s["pending"], [])
+        self.assertIn("/work/a.py", s["edited"])
+        self.assertEqual(m._title(s["messages"][0][1]), "Fix the bug")
+        s["ts"] = time.time() - 3600
+        self.assertTrue(m.finished_with_edits(s, time.time()).startswith("Finished: 1 file"))
+
+    def test_open_question_tool_is_waiting(self):
+        s = m.parse_claude(transcript([
+            claude("user", "Plan it"),
+            claude("assistant", [tool_use("AskUserQuestion", questions=[])], "tool_use"),
+        ]))
+        self.assertEqual(m.waiting_reason(s, time.time()), "Asked you a question")
+
+    def test_wrap_up_ask_waits_until_you_answer(self):
+        lines = [claude("user", "Go"), claude("assistant", [tool_use("mcp__ccd_turn__wrap_up", ask="Push it?")], "tool_use"),
+                 claude("user", tool_result()), claude("assistant", [{"type": "text", "text": "Ok"}], "end_turn")]
+        self.assertEqual(m.waiting_reason(m.parse_claude(transcript(lines)), time.time()), "Push it?")
+        s = m.parse_claude(transcript(lines + [claude("user", "yes")]))
+        self.assertEqual(m.waiting_reason(s, time.time()), "")
+
+    def test_last_line_question(self):
+        s = m.parse_claude(transcript([
+            claude("user", "Check"),
+            claude("assistant", [{"type": "text", "text": "Found it.\nShall I fix it?"}], "end_turn"),
+        ]))
+        self.assertEqual(m.waiting_reason(s, time.time()), "Asked you a question")
+
+    def test_sub_agent_call_is_not_pending(self):
+        s = m.parse_claude(transcript([claude("user", "Go"), claude("assistant", [tool_use("Agent")], "tool_use")]))
+        self.assertEqual(s["pending"], [])
+
+
+def codex(kind, ts="2026-12-10T10:00:00Z", **payload):
+    return {"type": kind, "timestamp": ts, "payload": payload}
+
+
+class CodexTranscript(unittest.TestCase):
+    def test_patch_edit_and_finished_turn(self):
+        s = m.parse_codex(transcript([
+            codex("session_meta", id="c1", cwd="/work", git={"branch": "main"}),
+            codex("event_msg", type="task_started"),
+            codex("response_item", type="message", role="user", content=[{"type": "input_text", "text": "Fix it"}]),
+            codex("response_item", type="custom_tool_call", call_id="x", name="apply_patch",
+                  input="*** Begin Patch\n*** Update File: src/a.py\n@@\n*** End Patch"),
+            codex("response_item", type="custom_tool_call_output", call_id="x"),
+            codex("event_msg", type="task_complete"),
+        ]))
+        self.assertEqual(s["id"], "c1")
+        self.assertFalse(s["turn_open"])
+        self.assertEqual(s["edited"]["src/a.py"][1], "main")
+        self.assertEqual(s["pending"], [])
+
+    def test_sub_agent_thread_is_skipped(self):
+        self.assertIsNone(m.parse_codex(transcript([codex("session_meta", id="c2", parent_thread_id="c1")])))
+
+
+class Checks(unittest.TestCase):
+    def test_rerun_replaces_failure(self):
+        old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}
+        new = {**old, "conclusion": "SUCCESS", "startedAt": "2"}
+        self.assertEqual(m._checks([new, old]), "passing")
+
+    def test_states(self):
+        self.assertEqual(m._checks([{"name": "a", "status": "IN_PROGRESS"}]), "pending")
+        self.assertEqual(m._checks([{"context": "ci", "state": "ERROR"}]), "failing")
+        self.assertEqual(m._checks([]), "")
+
+
+if __name__ == "__main__":
+    unittest.main()
