@@ -82,6 +82,14 @@ def _unfinished(s):
     return [name for call, name in s["pending"].items() if call not in done and name not in AGENT_TOOLS]
 
 
+def _epoch(stamp):
+    """Seconds since 1970 for an ISO timestamp such as 2026-12-10T13:44:35.704Z, or None."""
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
 def _iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat() if isinstance(value, (int, float)) else value
 
@@ -99,6 +107,8 @@ def parse_claude(path):
         s["cwd"] = s["cwd"] or d.get("cwd", "")
         if d.get("isSidechain"):
             continue
+        if d.get("type") in ("user", "assistant") and d.get("timestamp"):
+            s["last"] = max(s.get("last", ""), d["timestamp"])
         m = d.get("message") or {}
         for block in m.get("content") if isinstance(m.get("content"), list) else []:
             if not isinstance(block, dict):
@@ -132,6 +142,8 @@ def parse_codex(path):
         except ValueError:
             continue
         p = d.get("payload") or {}
+        if d.get("type") in ("response_item", "event_msg") and d.get("timestamp"):
+            s["last"] = max(s.get("last", ""), d["timestamp"])
         if d.get("type") == "session_meta":
             if p.get("parent_thread_id"):
                 return None  # a sub-agent thread, not a chat of yours
@@ -190,14 +202,17 @@ def all_sessions():
     files += [(p, parse_codex) for p in glob.glob(os.path.join(HOME, ".codex/sessions/**/*.jsonl"), recursive=True)]
     for path, parse in files:
         mtime = os.path.getmtime(path)
+        # The file's time is only a first cut: apps append bookkeeping to old chats.
         if now - mtime <= RECENT and (session := _cached(path, parse)):
-            sessions.append({**session, "ts": mtime})
+            ts = _epoch(session.get("last")) or mtime
+            sessions.append({**session, "ts": ts, "updated": _iso(ts)})
     try:
         sessions += [s for s in antigravity_sessions() if now - s["ts"] <= RECENT]
     except (OSError, sqlite3.Error, ValueError):
         pass
-    sessions = [s for s in sessions if s["messages"] and "/.machinist/runner/" not in s["cwd"]]
     records = desktop_records()
+    sessions = [s for s in sessions if s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
+                and not (records.get(s["id"]) or {}).get("isArchived")]
     for s in sessions:
         s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
         s["active"] = now - s["ts"] <= ACTIVE
