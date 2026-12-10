@@ -718,21 +718,27 @@ _open_prs = None  # the watcher's latest open_pull_requests(); None until its fi
 
 
 def watch_for_waiting(interval=30):
-    """Send a macOS notification when a chat starts waiting for you, and keep
-    the open pull requests fresh. Chats already waiting when this starts are
-    not announced."""
+    """Send a macOS notification when a chat starts waiting for you or becomes
+    ready for review, and keep the open pull requests fresh. Chats already in
+    that state when this starts are not announced."""
     global _open_prs
     seen = None
     while True:
         try:
             sessions = all_sessions()
             _open_prs = open_pull_requests(sessions)
-            waiting = {(s["tool"], s["id"], s["waiting"]): s for s in sessions if s["waiting"]}
+            # One notice per chat and reason: waiting for you, or ready for review.
+            notices = {}
+            for s in sessions:
+                if s["waiting"]:
+                    notices[(s["tool"], s["id"], "wait", s["waiting"])] = (s["waiting"], s)
+                if s["review"]:
+                    notices[(s["tool"], s["id"], "review", s["review"])] = ("Ready for review", s)
             if seen is not None:
-                for key in waiting.keys() - seen:
-                    s = waiting[key]
-                    notify(f"{HARNESSES[s['tool']]}: {s['waiting']}", s["title"] or os.path.basename(s["cwd"]))
-            seen = set(waiting)
+                for key in notices.keys() - seen:
+                    reason, s = notices[key]
+                    notify(f"{HARNESSES[s['tool']]}: {reason}", s["title"] or os.path.basename(s["cwd"]))
+            seen = set(notices)
         except Exception as error:  # keep watching whatever one pass hits
             print("watch:", error)
         time.sleep(interval)
