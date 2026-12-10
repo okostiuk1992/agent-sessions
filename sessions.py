@@ -679,16 +679,35 @@ def pull_request(repo, number):
     return pr
 
 
+_search = (0, set())  # (fetched_at, your open pull requests as (repo, number))
+
+
+def my_open_prs():
+    """Every open pull request any of your accounts authored, from GitHub search."""
+    global _accounts, _search
+    if time.time() - _search[0] < PR_TTL:
+        return _search[1]
+    if _accounts is None:
+        _accounts = _gh_accounts()
+    keys = set()
+    for token in _accounts.values():
+        result = _gh_run(["gh", "search", "prs", "--author", "@me", "--state", "open", "--limit", "200",
+                          "--json", "repository,number"], env={**os.environ, "GH_TOKEN": token})
+        if result.returncode == 0:
+            keys.update((d["repository"]["nameWithOwner"], str(d["number"])) for d in json.loads(result.stdout))
+    _search = (time.time(), keys)
+    return keys
+
+
 def open_pull_requests(sessions):
-    """Open pull requests that you authored and that come up in these chats, newest first."""
-    chats = {}
+    """Your open pull requests: all of them on GitHub, plus any these chats
+    mention, each with the chats that mention it."""
+    chats = {key: [] for key in my_open_prs()}
     for s in sessions:
         for key in s["prs"]:
             chats.setdefault(key, []).append(s)
     with ThreadPoolExecutor(8) as pool:
         found = list(pool.map(lambda key: (pull_request(*key), chats[key]), chats))
-    if _accounts is None:
-        return []
     mine = [(pr, cs) for pr, cs in found if pr and pr["state"] == "open" and pr["author"] in _accounts]
     return sorted(mine, key=lambda item: item[0]["updated"], reverse=True)
 
@@ -895,20 +914,23 @@ def _pr_table(prs):
     if prs is None:
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
     if not prs:
-        return "<p class=muted>None of your chats from the last 24 hours has an open pull request of yours.</p>"
-    groups = {}  # "owner/repo" -> its rows; repositories, rows and chats by newest chat activity first
-    for pr, chats in sorted(prs, key=lambda item: max(c["ts"] for c in item[1]), reverse=True):
+        return "<p class=muted>You have no open pull requests.</p>"
+    # Latest activity first, a chat's or the pull request's own, for repositories, rows and chats.
+    latest = lambda item: max([_epoch(item[0]["updated"]) or 0, *(c["ts"] for c in item[1])])
+    groups = {}  # "owner/repo" -> its rows
+    for pr, chats in sorted(prs, key=latest, reverse=True):
         chats = sorted(chats, key=lambda c: c["ts"], reverse=True)
-        when = chats[0]["updated"]
         links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['prompt'] or '(no prompt)')}</a></div>" for c in chats)
+        links = links or "<span class=muted>No chat in the last 24 hours</span>"
+        chat_time = f"<div><span>chat</span> {_local_time(chats[0]['updated'], '%m-%d %H:%M')}</div>" if chats else ""
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["prompt"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
         state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
         state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
         row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
                f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
-               f"<td>{links}</td><td class='muted times'><div><span>chat</span> {_local_time(when, '%m-%d %H:%M')}</div>"
+               f"<td>{links}</td><td class='muted times'>{chat_time}"
                f"<div><span>PR</span> {_local_time(pr['updated'], '%m-%d %H:%M')}</div></td></tr>")
         groups.setdefault(pr["repo"], []).append(row)
     head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Last chat · PR updated</th></tr></thead>"
