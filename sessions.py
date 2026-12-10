@@ -269,6 +269,8 @@ def all_sessions():
         s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
         record = records.get(s["id"]) if s["tool"] == "claude" else None
         s["waiting"] = waiting_reason(s, now, record)
+        # Stalled: the turn never ended, yet nothing was written for STALE seconds (the app quit or crashed).
+        s["stalled"] = s["turn_open"] and not s["active"] and not s["waiting"]
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     claimed = {}
@@ -570,7 +572,7 @@ details[data-key=review]>summary h2{color:#4fd1a5}details[data-key=review] .proj
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
-.title .labels{white-space:normal;font-size:12px}.work{color:#e07ad8;margin-right:10px;display:inline-block}.work::before{content:"⇡ "}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
+.title .labels{white-space:normal;font-size:12px}.work{color:#e07ad8;margin-right:10px;display:inline-block}.work::before{content:"⇡ "}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.stall{color:#f0716c;margin-right:8px}.stall::before{content:"■ "}details[data-key=stalled]>summary h2{color:#f0716c}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
 .tabs{overflow-x:auto;scrollbar-width:none}.tab{white-space:nowrap;flex:none;padding:7px 12px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{border-color:var(--accent)}
 .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3fcf6e;margin-right:7px;box-shadow:0 0 6px #3fcf6e}
 .claude{color:#e8a87c}.codex{color:#8fd3a8}.agy{color:#86b6f6}
@@ -623,6 +625,8 @@ def _rows(sessions, in_project=False, group=""):
         search = html.escape(" ".join([s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
         wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
+        if s["stalled"] and group != "stalled":
+            wait += "<span class=stall title='The turn never finished and nothing has been written for 10 minutes'>Stalled</span>"
         if s["review"] and group != "review":
             wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
         labels = "".join(_work_badge(w) for w in s["work"])
@@ -732,7 +736,7 @@ def index_page(group, project=""):
         [(pr, chats) for pr, chats in _open_prs if any(project in projects_of_chat(c) for c in chats)]
     if group not in ("active", "prs", "archived", *LISTS):
         group = "active"
-    tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"]) for s in sessions))]
+    tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"] or s["stalled"]) for s in sessions))]
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     if archived or group == "archived":
@@ -742,6 +746,7 @@ def index_page(group, project=""):
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} {count(k, n)}</a>" for k, label, n in tabs)
     if group == "active":
         groups = (_group("Waiting for you", [s for s in sessions if s["waiting"]], "waiting")
+                  + _group("Stalled", [s for s in sessions if s["stalled"]], "stalled")
                   + _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=by_project)
                   or "<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under All.</p>")
     elif group == "prs":
@@ -869,8 +874,8 @@ def snapshot(refresh=False):
 
 
 def watch_for_waiting(interval=30):
-    """Send a macOS notification when a chat starts waiting for you or becomes
-    ready for review, and keep the open pull requests fresh. Chats already in
+    """Send a macOS notification when a chat starts waiting for you, stalls or
+    becomes ready for review, and keep the open pull requests fresh. Chats already in
     that state when this starts are not announced."""
     global _open_prs
     seen = None
@@ -883,6 +888,8 @@ def watch_for_waiting(interval=30):
             for s in sessions:
                 if s["waiting"]:
                     notices[(s["tool"], s["id"], "wait", s["waiting"])] = (s["waiting"], s)
+                if s["stalled"]:
+                    notices[(s["tool"], s["id"], "stalled", "")] = ("Stalled", s)
                 if s["review"]:
                     notices[(s["tool"], s["id"], "review", s["review"])] = ("Ready for review", s)
             if seen is not None:
