@@ -549,6 +549,8 @@ table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.p
 .proj h3{font-size:14px;font-weight:600;color:#e6e7eb;margin:0;display:inline}.proj:not([open])>summary{margin-bottom:0}
 .proj h3 .muted{font-weight:400}details[data-key=work] .proj>summary{border-left-color:#e07ad8}
 details[data-key=review]>summary h2{color:#4fd1a5}details[data-key=review] .proj>summary{border-left-color:#4fd1a5}.review{color:#4fd1a5;margin-right:8px}.review::before{content:"✓ "}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}.top h1{margin:0}
+#proj{background:var(--panel);color:inherit;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;max-width:100%}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
@@ -655,13 +657,13 @@ def _group(title, sessions, key, projects_of=None):
     return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
 
 
-def _pr_table():
-    if _open_prs is None:
+def _pr_table(prs):
+    if prs is None:
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
-    if not _open_prs:
+    if not prs:
         return "<p class=muted>None of your chats from the last 24 hours has an open pull request of yours.</p>"
     rows = []
-    for pr, chats in _open_prs:
+    for pr, chats in prs:
         links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['title'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["title"] for c in chats)]).lower(), quote=True)
@@ -672,10 +674,22 @@ def _pr_table():
     return f"<table class=prs><thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
 
 
-def index_page(group):
+def projects_of_chat(s):
+    """Every project a chat belongs to: its folder's, and any it left unpushed work in."""
+    return {project_of(s), *(main_repo(w["root"]) for w in s["work"])}
+
+
+def index_page(group, project=""):
     everything = all_sessions(include_archived=True)
+    all_projects = sorted(set().union(*(projects_of_chat(s) for s in everything)))
+    if project not in all_projects:
+        project = ""
+    if project:  # the header's project filter applies to every tab
+        everything = [s for s in everything if project in projects_of_chat(s)]
     sessions = [s for s in everything if not s["archived"]]
     archived = [s for s in everything if s["archived"]]
+    prs = _open_prs if _open_prs is None or not project else \
+        [(pr, chats) for pr, chats in _open_prs if any(project in projects_of_chat(c) for c in chats)]
     if group not in HARNESSES and group not in ("waiting", "review", "work", "prs", "archived"):
         group = "all"
     reviews = [s for s in sessions if s["review"]]
@@ -686,7 +700,7 @@ def index_page(group):
     tabs.append(("waiting", "Waiting", len(waiting)))
     tabs.append(("review", "Ready for review", len(reviews)))
     tabs.append(("work", "Not pushed", len(unpushed)))
-    tabs.append(("prs", "Pull requests", "…" if _open_prs is None else len(_open_prs)))
+    tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
@@ -700,7 +714,7 @@ def index_page(group):
     elif group == "archived":
         groups = _group("Archived on this page", archived, "archived")
     elif group == "prs":
-        groups = _pr_table()
+        groups = _pr_table(prs)
     elif group == "waiting":
         groups = (_group("Waiting for you", waiting, "waiting", projects_of=lambda s: [project_of(s)])
                   or "<p class=muted>No chat is waiting for you.</p>")
@@ -714,21 +728,22 @@ def index_page(group):
         groups += f"<table>{TABLE_HEAD}<tbody>{_rows(shown)}</tbody></table>" if shown else ""
     groups = groups or ("<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under its harness tab.</p>"
                         if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
-    body = f"""<h1>Agent sessions <span class=muted>last 24 hours</span></h1>
+    options = "".join(f"<option{' selected' if name == project else ''}>{html.escape(name)}</option>" for name in all_projects)
+    picker = f"<select id=proj title='Show only this project, on every tab'><option value=''>All projects</option>{options}</select>"
+    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{picker}</header>
 <nav class=tabs>{nav}</nav>
-<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus><select id=proj><option value="">All projects</option></select></div>
+<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus></div>
 {groups}
 <script>
 const q=document.getElementById('q');
-const proj=document.getElementById('proj'),PKEY='project:'+location.search;
-// The dropdown lists the projects on this tab; the choice survives the auto-refresh.
-for(const name of [...new Set([...document.querySelectorAll('tr[data-project]')].map(r=>r.dataset.project))].sort())proj.add(new Option(name,name));
-proj.value=sessionStorage.getItem(PKEY)||'';if(proj.selectedIndex<0)proj.value='';
-function filter(){{const t=q.value.toLowerCase(),p=proj.value;sessionStorage.setItem(PKEY,p);
-for(const r of document.querySelectorAll('tr[data-search]'))r.hidden=!(r.dataset.search.includes(t)&&(!p||r.dataset.project===p));
+const proj=document.getElementById('proj');
+// The project choice is kept in a cookie, so every tab and refresh uses it.
+proj.addEventListener('change',()=>{{document.cookie='project='+encodeURIComponent(proj.value)+';path=/;max-age=31536000;samesite=strict';location.reload();}});
+function filter(){{const t=q.value.toLowerCase();
+for(const r of document.querySelectorAll('tr[data-search]'))r.hidden=!r.dataset.search.includes(t);
 for(const d of document.querySelectorAll('details'))d.hidden=!d.querySelector('tr[data-search]:not([hidden])');
-if(t||p)for(const d of document.querySelectorAll('details:not([hidden])'))d.open=true;}}
-q.addEventListener('input',filter);proj.addEventListener('change',filter);filter();
+if(t)for(const d of document.querySelectorAll('details:not([hidden])'))d.open=true;}}
+q.addEventListener('input',filter);
 // Remember which groups you opened or closed, and refresh every 30 s while you are not searching.
 const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{{}}');
 for(const d of document.querySelectorAll('details')){{if(d.dataset.key in saved)d.open=saved[d.dataset.key];
@@ -766,7 +781,8 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         qs = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/":
-            return self._send(200, index_page(qs.get("g", "all")))
+            cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
+            return self._send(200, index_page(qs.get("g", "all"), unquote(cookies.get("project", ""))))
         if url.path == "/s":
             s = find(qs.get("tool"), qs.get("id"), include_archived=True)
             return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))
