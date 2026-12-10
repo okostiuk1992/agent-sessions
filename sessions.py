@@ -736,8 +736,15 @@ def index_page(group, project=""):
         groups += f"<table>{TABLE_HEAD}<tbody>{_rows(shown)}</tbody></table>" if shown else ""
     groups = groups or ("<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under its harness tab.</p>"
                         if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
-    options = "".join(f"<option{' selected' if name == project else ''}>{html.escape(name)}</option>" for name in all_projects)
-    picker = f"<select id=proj title='Show only this project, on every tab'><option value=''>All projects</option>{options}</select>"
+    # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
+    shown_projects = [n for i, n in enumerate(all_projects) if i < 5 or n == project]
+    option = lambda name, extra="": f"<option{' selected' if name == project else ''}{extra}>{html.escape(name)}</option>"
+    options = "".join(option(n) for n in shown_projects)
+    more = [n for n in all_projects if n not in shown_projects]
+    if more:
+        options += f"<option value=__more>More projects… ({len(more)})</option>"
+    picker = (f"<select id=proj title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
+              f"<option value=''>All projects</option>{options}</select>")
     body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{picker}</header>
 <nav class=tabs>{nav}</nav>
 <div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus></div>
@@ -746,7 +753,10 @@ def index_page(group, project=""):
 const q=document.getElementById('q');
 const proj=document.getElementById('proj');
 // The project choice is kept in a cookie, so every tab and refresh uses it.
-proj.addEventListener('change',()=>{{document.cookie='project='+encodeURIComponent(proj.value)+';path=/;max-age=31536000;samesite=strict';location.reload();}});
+proj.addEventListener('change',()=>{{
+if(proj.value==='__more'){{const m=proj.querySelector('[value=__more]');for(const n of JSON.parse(proj.dataset.more))proj.add(new Option(n,n),m);m.remove();
+proj.value=document.cookie.match(/project=([^;]*)/)?decodeURIComponent(RegExp.$1):'';try{{proj.showPicker();}}catch(e){{}}return;}}
+document.cookie='project='+encodeURIComponent(proj.value)+';path=/;max-age=31536000;samesite=strict';location.reload();}});
 function filter(){{const t=q.value.toLowerCase();
 for(const r of document.querySelectorAll('tr[data-search]'))r.hidden=!r.dataset.search.includes(t);
 for(const d of document.querySelectorAll('details'))d.hidden=!d.querySelector('tr[data-search]:not([hidden])');
