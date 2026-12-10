@@ -861,6 +861,12 @@ def main_repo(root):
     return root.replace(HOME, "~")
 
 
+def _project_section(key, name, count, table):
+    """A project's collapsible heading over its table."""
+    return (f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
+            f"<summary><h3>{project_html(name)} <span class=count>{count}</span></h3></summary>{table}</details>")
+
+
 def _group(title, sessions, key, projects_of=None, heading=True):
     """A collapsible group. With projects_of, rows are split under project
     headings; a chat listed under several projects appears under each."""
@@ -873,9 +879,8 @@ def _group(title, sessions, key, projects_of=None, heading=True):
                 projects.setdefault(name, []).append(s)
         # Newest activity first, whatever order the chats came in.
         projects = dict(sorted(projects.items(), key=lambda item: max(c["ts"] for c in item[1]), reverse=True))
-        body = "".join(f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
-                       f"<summary><h3>{project_html(name)} <span class=count>{len(items)}</span></h3></summary>"
-                       f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table></details>" for name, items in projects.items())
+        body = "".join(_project_section(key, name, len(items), f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table>")
+                       for name, items in projects.items())
     else:
         body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
     if not heading:  # a tab of its own already names the group
@@ -898,23 +903,26 @@ def _pr_table(prs):
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
     if not prs:
         return "<p class=muted>None of your chats from the last 24 hours has an open pull request of yours.</p>"
-    rows = []
+    groups = {}  # project -> its rows, newest pull request first
     for pr, chats in prs:
         links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['prompt'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["prompt"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
-        # Under the title, which is cut to one line: the local project of the chats behind it, then its state.
+        # The local project of the chats behind it.
         local = list(dict.fromkeys(project_of(c) for c in chats))
         # A chat may only mention the pull request: prefer projects whose git remote is its repository.
         local = [p for p in local if pr["repo"].lower() in _remotes(p)] or local
-        projects = "".join(f"<span class=pchip>{project_html(p, parent=False)}</span>" for p in local)
         state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
         state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
-        rows.append(f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
-                    f"<div class=muted>{projects}{state}{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
-                    f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
-    return f"<table class=prs><thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
+        row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
+               f"<div class=muted>{state}{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
+               f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
+        for p in local:
+            groups.setdefault(p, []).append(row)
+    head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead>"
+    return "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
+                   for p, rows in groups.items())
 
 
 def projects_of_chat(s):
