@@ -4,6 +4,7 @@
 Run: python3 sessions.py   then open http://127.0.0.1:7340
 "Open" starts the session again in Terminal with its own tool, in its folder.
 """
+import functools
 import glob
 import html
 import json
@@ -643,6 +644,7 @@ def project_of(s):
     return main_repo(state["root"]) if state else s["cwd"].replace(HOME, "~")
 
 
+@functools.cache
 def main_repo(root):
     """A repository's folder, shortened; a git worktree belongs to the repository it was made from."""
     common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
