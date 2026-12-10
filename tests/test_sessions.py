@@ -106,7 +106,7 @@ class CodexTranscript(unittest.TestCase):
 
 class Overlaps(unittest.TestCase):
     def test_same_title_chats_stay_apart(self):
-        chats = [{"tool": "claude", "id": i, "title": "Same", "archived": False} for i in "abc"]
+        chats = [{"tool": "claude", "id": i, "title": "First", "prompt": "Same", "archived": False} for i in "abc"]
         edits = {"a": {"/r/x.py": 1}, "b": {"/r/x.py": 2}, "c": {"/r/x.py": 3}}
         old = m.outstanding_edits
         m.outstanding_edits = lambda s: edits[s["id"]]
@@ -116,7 +116,7 @@ class Overlaps(unittest.TestCase):
         self.assertEqual(chats[0]["overlap"]["claude:b"], {"title": "Same", "files": ["/r/x.py"]})
 
     def test_forked_copy_of_one_edit_is_not_an_overlap(self):
-        chats = [{"tool": "claude", "id": i, "title": i, "archived": False} for i in "ab"]
+        chats = [{"tool": "claude", "id": i, "title": i, "prompt": i, "archived": False} for i in "ab"]
         old = m.outstanding_edits
         m.outstanding_edits = lambda s: {"/r/x.py": 5}
         self.addCleanup(setattr, m, "outstanding_edits", old)
@@ -244,7 +244,7 @@ class Notices(unittest.TestCase):
         self.assertEqual(m.notices([], None), {})
 
     def test_chat_notices(self):
-        s = {"tool": "codex", "id": "c1", "title": "T", "cwd": "/w", "waiting": "Asked you a question",
+        s = {"tool": "codex", "id": "c1", "title": "First", "prompt": "T", "cwd": "/w", "waiting": "Asked you a question",
              "overlap": {}, "stalled": False, "review": ""}
         self.assertEqual(list(m.notices([s], []).values()), [("Codex: Asked you a question", "T")])
 

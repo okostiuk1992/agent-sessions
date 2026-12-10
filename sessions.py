@@ -379,7 +379,10 @@ def all_sessions():
     sessions = [s for s in sessions if s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
                 and not (records.get(s["id"]) or {}).get("isArchived")]
     for s in sessions:
-        s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
+        prompts = [t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t]
+        s.setdefault("title", prompts[0] if prompts else "")
+        # Lists show your latest prompt: what the chat is doing now. Antigravity's own title already says that.
+        s["prompt"] = prompts[-1] if prompts and s["tool"] != "agy" else s["title"]
         # Active: the agent is generating or a tool is running right now.
         s["active"] = s["turn_open"] and now - s.get("mtime", s["ts"]) <= STALE
         s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
@@ -580,7 +583,7 @@ def mark_overlaps(sessions):
         for s, at in chats:
             for other, other_at in chats:
                 if other is not s and other_at != at:
-                    entry = s["overlap"].setdefault(f"{other['tool']}:{other['id']}", {"title": other["title"] or "(no prompt)", "files": []})
+                    entry = s["overlap"].setdefault(f"{other['tool']}:{other['id']}", {"title": other["prompt"] or "(no prompt)", "files": []})
                     entry["files"].append(full.replace(HOME, "~"))
 
 
@@ -789,7 +792,8 @@ def _rows(sessions, in_project=False, group=""):
     for s in sessions:
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
         when = s["updated"][:16].replace("T", " ")
-        search = html.escape(" ".join([s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
+        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
+        first = f" title='First prompt: {html.escape(s['title'], quote=True)}'" if s["title"] != s["prompt"] else ""
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
         wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
         if s["stalled"] and group != "stalled":
@@ -808,7 +812,7 @@ def _rows(sessions, in_project=False, group=""):
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
             f"<tr data-search='{search}'>"
-            f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['title'] or '(no prompt)')}</a>"
+            f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'{first}>{html.escape(s['prompt'] or '(no prompt)')}</a>"
             f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{question}{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
             f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
@@ -868,8 +872,8 @@ def _pr_table(prs):
     rows = []
     for pr, chats in prs:
         links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
-                        f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['title'] or '(no prompt)')}</a></div>" for c in chats)
-        search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["title"] for c in chats)]).lower(), quote=True)
+                        f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['prompt'] or '(no prompt)')}</a></div>" for c in chats)
+        search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["prompt"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
         # Under the title, which is cut to one line.
         state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
@@ -928,7 +932,7 @@ def index_page(group, project=""):
     if group == "active":
         groups = (_group("Waiting for you", [s for s in sessions if s["waiting"]], "waiting")
                   + _group("Stalled", [s for s in sessions if s["stalled"]], "stalled")
-                  + _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=by_project)
+                  + _group("Active", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=by_project, heading=False)
                   or "<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under All.</p>")
     elif group == "prs":
         groups = _pr_table(prs)
@@ -1137,7 +1141,7 @@ def notices(sessions, prs):
     was not there on the last pass is announced once."""
     found = {}
     for s in sessions:
-        name = s["title"] or os.path.basename(s["cwd"])
+        name = s["prompt"] or os.path.basename(s["cwd"])
         # kind, the notice (empty: none), and what makes it new when it changes
         for kind, reason, detail in (("wait", s["waiting"], s["waiting"]),
                                      ("overlap", "Same files as another chat" if s["overlap"] else "", tuple(sorted(s["overlap"]))),
