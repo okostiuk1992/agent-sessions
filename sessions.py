@@ -185,9 +185,9 @@ def antigravity_sessions():
                 if os.path.exists(db + suffix):
                     shutil.copy(db + suffix, os.path.join(tmp, "s.db" + suffix))
             con = sqlite3.connect(os.path.join(tmp, "s.db"))
-            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count FROM conversation_summaries WHERE nesting_depth=0").fetchall()
+            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status FROM conversation_summaries WHERE nesting_depth=0").fetchall()
             con.close()
-        for cid, title, preview, workspaces, updated, steps in rows:
+        for cid, title, preview, workspaces, updated, steps, status in rows:
             try:
                 uris = json.loads(workspaces or "[]")
             except ValueError:
@@ -196,7 +196,7 @@ def antigravity_sessions():
             stamp = datetime.fromisoformat(str(updated)).timestamp()
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
-                          "pending": [], "turn_open": False, "prs": set(), "edited": {}}
+                          "pending": [], "turn_open": status == "CASCADE_RUN_STATUS_RUNNING", "prs": set(), "edited": {}}
     return list(found.values())
 
 
@@ -256,7 +256,8 @@ def all_sessions(include_archived=False):
         s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
         record = records.get(s["id"]) if s["tool"] == "claude" else None
         s["waiting"] = waiting_reason(s, now, record)
-        s["review"] = "" if s["waiting"] else review_note(record)
+        # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
+        s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     claimed = {}
     for s in sessions:
         for w in s["work"]:
@@ -264,6 +265,10 @@ def all_sessions(include_archived=False):
     for s in sessions:
         if s["tool"] == "agy":
             s["work"] = antigravity_work(s, claimed)
+            # Antigravity's edits cannot be read: an idle chat with changes in its project is ready to look at.
+            if not s["turn_open"] and s["work"] and now - s["ts"] >= IDLE:
+                files = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s["work"])
+                s["review"] = f"Idle with {files} changed file{'s' if files != 1 else ''} in its project"
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
 
 
@@ -294,6 +299,24 @@ def review_note(record):
     if summary.get("status_category") != "review_ready":
         return ""
     return summary.get("status_detail") or "Ready for review"
+
+
+IDLE = 60  # seconds without activity before a finished turn counts as finished
+
+
+def finished_with_edits(s, now):
+    """For harnesses without a review status of their own: the agent's turn
+    has ended, it edited files since your last prompt, and nothing is still
+    running. Returns a short note, or ""."""
+    if s["turn_open"] or s["pending"] or now - s["ts"] < IDLE:
+        return ""
+    if not s["messages"] or s["messages"][-1][0] != "assistant":
+        return ""
+    since = max((_epoch(ts) or 0 for role, _, ts in s["messages"] if role == "user"), default=0)
+    changed = [path for path, (at, *_rest) in s["edited"].items() if at > since]
+    if not changed:
+        return ""
+    return f"Finished: {len(changed)} file{'s' if len(changed) != 1 else ''} changed since your last message"
 
 
 def waiting_reason(s, now, record=None):
