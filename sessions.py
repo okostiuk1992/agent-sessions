@@ -649,6 +649,8 @@ def _group(title, sessions, key, projects_of=None, heading=True):
         for s in sessions:
             for name in projects_of(s):
                 projects.setdefault(name, []).append(s)
+        # Newest activity first, whatever order the chats came in.
+        projects = dict(sorted(projects.items(), key=lambda item: max(c["ts"] for c in item[1]), reverse=True))
         body = "".join(f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
                        f"<summary><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3></summary>"
                        f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key, name)}</tbody></table></details>" for name, items in projects.items())
@@ -683,7 +685,11 @@ def projects_of_chat(s):
 
 def index_page(group, project=""):
     everything = all_sessions(include_archived=True)
-    all_projects = sorted(set().union(*(projects_of_chat(s) for s in everything)))
+    latest = {}  # project -> its newest chat activity
+    for s in everything:
+        for name in projects_of_chat(s):
+            latest[name] = max(latest.get(name, 0), s["ts"])
+    all_projects = sorted(latest, key=latest.get, reverse=True)
     if project not in all_projects:
         project = ""
     if project:  # the header's project filter applies to every tab
