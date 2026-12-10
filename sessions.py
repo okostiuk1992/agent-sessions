@@ -504,6 +504,25 @@ _accounts = None
 _pr_cache = {}  # (repo, number) -> (fetched_at, pr or None)
 
 
+PR_FIELDS = "url,title,state,isDraft,author,updatedAt,headRefName,statusCheckRollup,reviewDecision"
+FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+
+
+def _checks(rollup):
+    """"failing", "pending", "passing", or "" for a pull request with no checks.
+    Check runs have a status and a conclusion; commit statuses have a state.
+    Only the latest run of each check counts: reruns leave the old ones listed."""
+    latest = {}
+    for c in sorted(rollup, key=lambda c: c.get("startedAt") or ""):
+        latest[(c.get("workflowName"), c.get("name") or c.get("context"))] = c
+    states = [c.get("conclusion") or c.get("state") or "" if c.get("status", "COMPLETED") == "COMPLETED" else "PENDING" for c in latest.values()]
+    if any(s in FAILED for s in states):
+        return "failing"
+    if any(s in ("PENDING", "EXPECTED", "") for s in states):
+        return "pending"
+    return "passing" if states else ""
+
+
 def pull_request(repo, number):
     """A pull request's state, read with whichever of your accounts can see it."""
     global _accounts
@@ -516,13 +535,12 @@ def pull_request(repo, number):
     owner = repo.split("/")[0].lower()
     # Try the account named like the owner first; the rest only when it cannot see the repository.
     for _, token in sorted(_accounts.items(), key=lambda item: item[0].lower() != owner):
-        result = _gh_run(["gh", "api", f"repos/{repo}/pulls/{number}"],
-                                env={**os.environ, "GH_TOKEN": token})
+        result = _gh_run(["gh", "pr", "view", number, "-R", repo, "--json", PR_FIELDS], env={**os.environ, "GH_TOKEN": token})
         if result.returncode == 0:
             d = json.loads(result.stdout)
-            pr = {"repo": repo, "number": int(number), "url": d["html_url"], "title": d["title"], "state": d["state"],
-                  "draft": d.get("draft", False), "author": d["user"]["login"], "updated": d["updated_at"],
-                  "branch": d["head"]["ref"]}
+            pr = {"repo": repo, "number": int(number), "url": d["url"], "title": d["title"], "state": d["state"].lower(),
+                  "draft": d["isDraft"], "author": d["author"]["login"], "updated": d["updatedAt"], "branch": d["headRefName"],
+                  "checks": _checks(d["statusCheckRollup"] or []), "review": d["reviewDecision"] or ""}
             break
     _pr_cache[(repo, number)] = (time.time(), pr)
     return pr
@@ -618,6 +636,7 @@ details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summar
 .title .labels{white-space:normal;font-size:12px}.work{color:#e07ad8;margin-right:10px;display:inline-block}.work::before{content:"⇡ "}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.stall{color:#f0716c;margin-right:8px}.overlap{color:#f0716c;display:inline-block}.overlap::before{content:"⚠ "}.stall::before{content:"■ "}details[data-key=stalled]>summary h2{color:#f0716c}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
 .tabs{overflow-x:auto;scrollbar-width:none}.tab{white-space:nowrap;flex:none;padding:7px 12px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{border-color:var(--accent)}
 .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3fcf6e;margin-right:7px;box-shadow:0 0 6px #3fcf6e}
+.c-passing,.r-APPROVED{color:#4fd1a5}.c-failing,.r-CHANGES_REQUESTED{color:#f0716c}.c-pending{color:#f5b041}
 .claude{color:#e8a87c}.codex{color:#8fd3a8}.agy{color:#86b6f6}
 .open{display:flex;flex-direction:column;gap:4px;align-items:stretch}button.alt{background:none;border:1px solid var(--border);color:var(--muted);padding:3px 10px;font-size:12px}
 button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}button:hover{filter:brightness(1.1)}
@@ -731,6 +750,9 @@ def _group(title, sessions, key, projects_of=None, heading=True):
     return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
 
 
+PR_REVIEW = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "REVIEW_REQUIRED": "review required"}
+
+
 def _pr_table(prs):
     if prs is None:
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
@@ -742,6 +764,8 @@ def _pr_table(prs):
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['title'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["title"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
+        draft += f" <span class='tag c-{pr['checks']}'>checks {pr['checks']}</span>" if pr["checks"] else ""
+        draft += f" <span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span>" if pr["review"] in PR_REVIEW else ""
         rows.append(f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
                     f"<div class=muted>{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
                     f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
