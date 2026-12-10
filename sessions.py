@@ -265,10 +265,9 @@ def desktop_waiting(record):
     # Only a summary of the latest turn counts; an older one is out of date.
     if record.get("postTurnSummaryFor") != record.get("lastAssistantUuid"):
         return ""
+    # "review_ready" only means the work is done; it needs no input, so it does not count.
     if summary.get("status_category") == "blocked":
         return summary.get("needs_action") or "Blocked on you"
-    if summary.get("status_category") == "review_ready":
-        return "Ready for your review"
     return ""
 
 
