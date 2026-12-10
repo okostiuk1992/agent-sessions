@@ -671,12 +671,14 @@ def index_page(group):
     everything = all_sessions(include_archived=True)
     sessions = [s for s in everything if not s["archived"]]
     archived = [s for s in everything if s["archived"]]
-    if group not in HARNESSES and group not in ("review", "work", "prs", "archived"):
+    if group not in HARNESSES and group not in ("waiting", "review", "work", "prs", "archived"):
         group = "all"
     reviews = [s for s in sessions if s["review"]]
     unpushed = [s for s in sessions if s["work"]]
     tabs = [("all", "Active", sum(bool(s["active"] or s["waiting"]) for s in sessions))]
     tabs += [(k, v, sum(s["tool"] == k for s in sessions)) for k, v in HARNESSES.items()]
+    waiting = [s for s in sessions if s["waiting"]]
+    tabs.append(("waiting", "Waiting", len(waiting)))
     tabs.append(("review", "Ready for review", len(reviews)))
     tabs.append(("work", "Not pushed", len(unpushed)))
     tabs.append(("prs", "Pull requests", "…" if _open_prs is None else len(_open_prs)))
@@ -684,7 +686,7 @@ def index_page(group):
         tabs.append(("archived", "Archived", len(archived)))
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
-    groups = "" if group in ("review", "work", "prs", "archived") else (
+    groups = "" if group in ("waiting", "review", "work", "prs", "archived") else (
         ("" if group == "all" else _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)]))
         + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
     if group == "review":
@@ -694,6 +696,9 @@ def index_page(group):
         groups = _group("Archived on this page", archived, "archived")
     elif group == "prs":
         groups = _pr_table()
+    elif group == "waiting":
+        groups = (_group("Waiting for you", waiting, "waiting", projects_of=lambda s: [project_of(s)])
+                  or "<p class=muted>No chat is waiting for you.</p>")
     elif group == "work":
         groups = (_group("Not pushed", unpushed, "work", projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])))
                   or "<p class=muted>No chat has uncommitted or unpushed work.</p>")
