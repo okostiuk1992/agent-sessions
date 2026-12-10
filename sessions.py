@@ -104,7 +104,7 @@ def parse_claude(path):
             d = json.loads(line)
         except ValueError:
             continue
-        s["cwd"] = s["cwd"] or d.get("cwd", "")
+        s["cwd"] = d.get("cwd") or s["cwd"]  # the latest folder: a chat can move
         if d.get("isSidechain"):
             continue
         if d.get("type") in ("user", "assistant") and d.get("timestamp"):
@@ -148,8 +148,10 @@ def parse_codex(path):
             if p.get("parent_thread_id"):
                 return None  # a sub-agent thread, not a chat of yours
             s["id"], s["cwd"] = p.get("id", ""), p.get("cwd", "")
-        elif d.get("type") == "turn_context" and p.get("model") and p["model"] not in s["models"]:
-            s["models"].append(p["model"])
+        elif d.get("type") == "turn_context":
+            s["cwd"] = p.get("cwd") or s["cwd"]
+            if p.get("model") and p["model"] not in s["models"]:
+                s["models"].append(p["model"])
         elif d.get("type") == "event_msg" and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
             s["turn_open"] = p["type"] == "task_started"
         elif d.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
@@ -455,6 +457,7 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}th:nth-child(2){wid
 tr:hover td{background:var(--panel)}.title,.title div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}td:nth-child(2) .muted{overflow-wrap:anywhere}.title a{text-decoration:none}
 .muted{color:var(--muted);font-size:12px}.tag{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--border);font-size:12px;white-space:nowrap}
 table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.prs td:nth-child(2) .title{margin:2px 0}
+.proj h3{font-size:13px;font-weight:500;color:var(--muted);margin:14px 0 2px 16px}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
@@ -520,12 +523,34 @@ def _rows(sessions):
     return "".join(rows)
 
 
-def _group(title, sessions, key):
+TABLE_HEAD = "<thead><tr><th>Prompt</th><th>Harness · model</th><th>Last active</th><th></th></tr></thead>"
+
+
+def project_of(s):
+    """The chat's project: its folder's git repository, else the folder itself."""
+    if not s["cwd"]:
+        return "(no folder)"
+    state = repo_state(s["cwd"])
+    root = state["root"] if state else s["cwd"]
+    # A git worktree belongs to the repository it was made from.
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") if state else None
+    if common and common.strip().endswith("/.git"):
+        root = os.path.dirname(common.strip())
+    return root.replace(HOME, "~")
+
+
+def _group(title, sessions, key, by_project=False):
     if not sessions:
         return ""
-    return (f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>"
-            f"<table><thead><tr><th>Prompt</th><th>Harness · model</th><th>Last active</th><th></th></tr></thead>"
-            f"<tbody>{_rows(sessions)}</tbody></table></details>")
+    if by_project:
+        projects = {}
+        for s in sessions:
+            projects.setdefault(project_of(s), []).append(s)
+        body = "".join(f"<div class=proj><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3>"
+                       f"<table>{TABLE_HEAD}<tbody>{_rows(items)}</tbody></table></div>" for name, items in projects.items())
+    else:
+        body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions)}</tbody></table>"
+    return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
 
 
 def _pr_table():
@@ -571,7 +596,7 @@ def index_page(group):
     elif group == "prs":
         groups = _pr_table()
     elif group == "all":
-        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active")
+        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", by_project=True)
         groups += _group("Not pushed", [s for s in sessions if s["work"]], "work")
     else:
         groups += _group(HARNESSES[group], shown, group)
@@ -584,7 +609,8 @@ def index_page(group):
 <script>
 const q=document.getElementById('q');
 q.addEventListener('input',()=>{{const t=q.value.toLowerCase();for(const s of document.querySelectorAll('details')){{let n=0;
-for(const r of s.querySelectorAll('tbody tr')){{r.hidden=!r.dataset.search.includes(t);n+=!r.hidden;}}s.hidden=n===0;if(t)s.open=true;}}}});
+for(const r of s.querySelectorAll('tbody tr')){{r.hidden=!r.dataset.search.includes(t);n+=!r.hidden;}}s.hidden=n===0;if(t)s.open=true;}}
+for(const p of document.querySelectorAll('.proj'))p.hidden=!p.querySelector('tbody tr:not([hidden])');}});
 // Remember which groups you opened or closed, and refresh every 30 s while you are not searching.
 const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{{}}');
 for(const d of document.querySelectorAll('details')){{if(d.dataset.key in saved)d.open=saved[d.dataset.key];
