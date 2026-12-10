@@ -908,9 +908,10 @@ def _pr_table(prs):
         state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
         row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
                f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
-               f"<td>{links}</td><td class=muted>{when[:10]}<br>{when[11:16]}</td></tr>")
+               f"<td>{links}</td><td class='muted times'><div><span>chat</span> {when[5:16].replace('T', ' ')}</div>"
+               f"<div><span>PR</span> {pr['updated'][5:16].replace('T', ' ')}</div></td></tr>")
         groups.setdefault(pr["repo"], []).append(row)
-    head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Last chat</th></tr></thead>"
+    head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Last chat · PR updated</th></tr></thead>"
     return "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
                    for p, rows in groups.items())
 
