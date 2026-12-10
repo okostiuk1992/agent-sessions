@@ -1,6 +1,6 @@
 # Agent sessions
 
-A local page (`sessions.py`, port 7340) for Claude Code, Codex and Antigravity chats from the last 24 hours.
+A local page (`sessions.py`, port 7340; its CSS and JavaScript in `static/`) for Claude Code, Codex and Antigravity chats from the last 24 hours.
 
 - Python standard library only. External commands: `git`, `gh`, `osascript`, `open`.
 - Test: `python3 -m unittest discover tests`. Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
