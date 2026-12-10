@@ -1,0 +1,548 @@
+#!/usr/bin/env python3
+"""One local page for every Claude Code, Codex and Antigravity session on this Mac.
+
+Run: python3 sessions.py   then open http://127.0.0.1:7340
+"Open" starts the session again in Terminal with its own tool, in its folder.
+"""
+import glob
+import html
+import json
+import re
+import os
+import shlex
+import shutil
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+PORT = 7340
+RECENT = 24 * 3600  # show chats with activity in the last day
+ACTIVE = 10 * 60  # a chat touched this recently counts as active now
+PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
+PR_TTL = 120  # seconds to keep a pull request's status before asking GitHub again
+HARNESSES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
+HOME = os.path.expanduser("~")
+_cache = {}  # path -> (mtime, session)
+
+
+def _cached(path, parse):
+    mtime = os.path.getmtime(path)
+    hit = _cache.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        session = parse(path)
+    except Exception:
+        session = None
+    _cache[path] = (mtime, session)
+    return session
+
+
+def _text(content):
+    """Plain text of a message's content, skipping tool calls and results."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content or []:
+        if isinstance(block, dict) and block.get("type") in ("text", "input_text", "output_text"):
+            parts.append(block.get("text", ""))
+    return "\n".join(parts)
+
+
+def _is_prompt(text):
+    t = text.strip()
+    return bool(t) and not t.startswith(("<", "# AGENTS.md instructions"))
+
+
+def _title(text):
+    """First meaningful line of a prompt: inside a Machinist request entry if
+    there is one, skipping image placeholders."""
+    if '<entry kind="request"' in text:
+        text = text.split('<entry kind="request"', 1)[1].split(">", 1)[-1].split("</entry>", 1)[0]
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("[Image"):
+            return line[:120]
+    return ""
+
+
+def _unfinished(s):
+    """Names of tool calls that never got a result. Results can be written
+    before their calls, so match them as sets rather than in order."""
+    done = s.pop("done")
+    return [name for call, name in s["pending"].items() if call not in done and name not in AGENT_TOOLS]
+
+
+def _iso(value):
+    return datetime.fromtimestamp(value, timezone.utc).isoformat() if isinstance(value, (int, float)) else value
+
+
+# --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
+def parse_claude(path):
+    s = {"tool": "claude", "id": os.path.basename(path)[:-6], "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(),
+         "updated": _iso(os.path.getmtime(path))}
+    for line in open(path, encoding="utf-8", errors="replace"):
+        s["prs"].update(PR_URL.findall(line))
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        s["cwd"] = s["cwd"] or d.get("cwd", "")
+        if d.get("isSidechain"):
+            continue
+        m = d.get("message") or {}
+        for block in m.get("content") if isinstance(m.get("content"), list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                s["pending"][block.get("id")] = block.get("name", "")
+            elif block.get("type") == "tool_result":
+                s["done"].add(block.get("tool_use_id"))
+        if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
+            s["messages"].append(("user", _text(m["content"]), d.get("timestamp", "")))
+        elif d.get("type") == "assistant":
+            if m.get("model") and not m["model"].startswith("<") and m["model"] not in s["models"]:
+                s["models"].append(m["model"])
+            if _text(m.get("content")).strip():
+                s["messages"].append(("assistant", _text(m["content"]), d.get("timestamp", "")))
+    s["pending"] = _unfinished(s)
+    return s
+
+
+# --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl -------------------
+def parse_codex(path):
+    s = {"tool": "codex", "id": "", "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(),
+         "updated": _iso(os.path.getmtime(path))}
+    for line in open(path, encoding="utf-8", errors="replace"):
+        s["prs"].update(PR_URL.findall(line))
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        p = d.get("payload") or {}
+        if d.get("type") == "session_meta":
+            if p.get("parent_thread_id"):
+                return None  # a sub-agent thread, not a chat of yours
+            s["id"], s["cwd"] = p.get("id", ""), p.get("cwd", "")
+        elif d.get("type") == "turn_context" and p.get("model") and p["model"] not in s["models"]:
+            s["models"].append(p["model"])
+        elif d.get("type") == "event_msg" and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
+            s["turn_open"] = p["type"] == "task_started"
+        elif d.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
+            s["pending"][p.get("call_id")] = p.get("name", "")
+        elif d.get("type") == "response_item" and p.get("type") in ("function_call_output", "custom_tool_call_output"):
+            s["done"].add(p.get("call_id"))
+        elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+            text = _text(p.get("content"))
+            if p["role"] == "assistant" or _is_prompt(text):
+                s["messages"].append((p["role"], text, d.get("timestamp", "")))
+    s["pending"] = _unfinished(s)
+    return s if s["id"] else None
+
+
+# --- Antigravity: summaries only (full transcripts are protobuf) -------------
+def antigravity_sessions():
+    found = {}
+    for app in ("antigravity-cli", "antigravity"):
+        db = os.path.join(HOME, ".gemini", app, "conversation_summaries.db")
+        if not os.path.exists(db):
+            continue
+        with tempfile.TemporaryDirectory() as tmp:  # copy: agy keeps the file locked
+            for suffix in ("", "-wal", "-shm"):
+                if os.path.exists(db + suffix):
+                    shutil.copy(db + suffix, os.path.join(tmp, "s.db" + suffix))
+            con = sqlite3.connect(os.path.join(tmp, "s.db"))
+            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count FROM conversation_summaries WHERE nesting_depth=0").fetchall()
+            con.close()
+        for cid, title, preview, workspaces, updated, steps in rows:
+            try:
+                uris = json.loads(workspaces or "[]")
+            except ValueError:
+                uris = (workspaces or "").split(",")
+            cwd = unquote(uris[0]).removeprefix("file://") if uris else ""
+            stamp = datetime.fromisoformat(str(updated)).timestamp()
+            found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
+                          "title": title, "messages": [("user", preview, "")], "steps": steps,
+                          "pending": [], "turn_open": False, "prs": set()}
+    return list(found.values())
+
+
+def all_sessions():
+    """Chats with activity in the last day, newest first. Machinist jobs are left out."""
+    now = time.time()
+    sessions = []
+    files = [(p, parse_claude) for p in glob.glob(os.path.join(HOME, ".claude/projects/*/*.jsonl"))]
+    files += [(p, parse_codex) for p in glob.glob(os.path.join(HOME, ".codex/sessions/**/*.jsonl"), recursive=True)]
+    for path, parse in files:
+        mtime = os.path.getmtime(path)
+        if now - mtime <= RECENT and (session := _cached(path, parse)):
+            sessions.append({**session, "ts": mtime})
+    try:
+        sessions += [s for s in antigravity_sessions() if now - s["ts"] <= RECENT]
+    except (OSError, sqlite3.Error, ValueError):
+        pass
+    sessions = [s for s in sessions if s["messages"] and "/.machinist/runner/" not in s["cwd"]]
+    records = desktop_records()
+    for s in sessions:
+        s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
+        s["active"] = now - s["ts"] <= ACTIVE
+        s["waiting"] = waiting_reason(s, now, records.get(s["id"]) if s["tool"] == "claude" else None)
+    return sorted(sessions, key=lambda s: s["ts"], reverse=True)
+
+
+# Calls that wait on another agent, not on you.
+AGENT_TOOLS = {"Agent", "Task", "SendMessage", "spawn_agent", "wait", "wait_agent", "send_input", "close_agent", "resume_agent"}
+QUESTION_TOOLS = {"AskUserQuestion", "ExitPlanMode", "request_user_input"}
+
+
+def desktop_waiting(record):
+    """What the Claude desktop app says a chat needs from you after its last turn, or ""."""
+    if record.get("interruptedAwaitingPerson"):
+        return "Waiting for you"
+    summary = record.get("postTurnSummary") or {}
+    # Only a summary of the latest turn counts; an older one is out of date.
+    if record.get("postTurnSummaryFor") != record.get("lastAssistantUuid"):
+        return ""
+    if summary.get("status_category") == "blocked":
+        return summary.get("needs_action") or "Blocked on you"
+    if summary.get("status_category") == "review_ready":
+        return "Ready for your review"
+    return ""
+
+
+def waiting_reason(s, now, record=None):
+    """Why a chat is waiting for the user, or "" when it is not. A tool call
+    with no result is not enough: it may just be a long-running command."""
+    if any(name in QUESTION_TOOLS for name in s["pending"]):
+        return "Asked you a question"
+    if record is not None:
+        return desktop_waiting(record)
+    last = s["messages"][-1] if s["messages"] else None
+    if last and last[0] == "assistant" and not s["pending"] and not s["turn_open"]:
+        tail = last[1].strip().splitlines()[-1].strip() if last[1].strip() else ""
+        if tail.endswith("?"):
+            return "Asked you a question"
+    return ""
+
+
+# --- Pull requests --------------------------------------------------------
+def _gh_accounts():
+    """Your GitHub accounts and their tokens, from the gh CLI."""
+    status = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
+    out = status.stdout + status.stderr
+    accounts = {}
+    for login in dict.fromkeys(re.findall(r"account ([A-Za-z0-9-]+)", out)):
+        token = subprocess.run(["gh", "auth", "token", "-u", login], capture_output=True, text=True).stdout.strip()
+        if token:
+            accounts[login] = token
+    return accounts
+
+
+_accounts = None
+_pr_cache = {}  # (repo, number) -> (fetched_at, pr or None)
+
+
+def pull_request(repo, number):
+    """A pull request's state, read with whichever of your accounts can see it."""
+    global _accounts
+    hit = _pr_cache.get((repo, number))
+    if hit and time.time() - hit[0] < PR_TTL:
+        return hit[1]
+    if _accounts is None:
+        _accounts = _gh_accounts()
+    pr = None
+    owner = repo.split("/")[0].lower()
+    # Try the account named like the owner first; the rest only when it cannot see the repository.
+    for _, token in sorted(_accounts.items(), key=lambda item: item[0].lower() != owner):
+        result = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{number}"], capture_output=True, text=True,
+                                env={**os.environ, "GH_TOKEN": token})
+        if result.returncode == 0:
+            d = json.loads(result.stdout)
+            pr = {"repo": repo, "number": int(number), "url": d["html_url"], "title": d["title"], "state": d["state"],
+                  "draft": d.get("draft", False), "author": d["user"]["login"], "updated": d["updated_at"],
+                  "branch": d["head"]["ref"]}
+            break
+    _pr_cache[(repo, number)] = (time.time(), pr)
+    return pr
+
+
+def open_pull_requests(sessions):
+    """Open pull requests that you authored and that come up in these chats, newest first."""
+    chats = {}
+    for s in sessions:
+        for key in s["prs"]:
+            chats.setdefault(key, []).append(s)
+    with ThreadPoolExecutor(8) as pool:
+        found = list(pool.map(lambda key: (pull_request(*key), chats[key]), chats))
+    if _accounts is None:
+        return []
+    mine = [(pr, cs) for pr, cs in found if pr and pr["state"] == "open" and pr["author"] in _accounts]
+    return sorted(mine, key=lambda item: item[0]["updated"], reverse=True)
+
+
+def resume_command(s):
+    cd = f"cd {shlex.quote(s['cwd'])} && " if s["cwd"] and os.path.isdir(s["cwd"]) else ""
+    tool = {"claude": "claude --resume", "codex": "codex resume", "agy": "agy --conversation"}[s["tool"]]
+    return f"{cd}{tool} {shlex.quote(s['id'])}"
+
+
+def open_in_terminal(command):
+    script = 'tell application "Terminal"\nactivate\ndo script ' + json.dumps(command) + "\nend tell"
+    subprocess.run(["osascript", "-e", script], check=True)
+
+
+def _read_json(path):
+    try:
+        return json.load(open(path))
+    except (OSError, ValueError):
+        return None
+
+
+def desktop_records():
+    """The Claude desktop app's record of each Claude Code chat it ran, by CLI session id."""
+    records = {}
+    pattern = os.path.join(HOME, "Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json")
+    for path in sorted(glob.glob(pattern), key=os.path.getmtime):
+        record = _cached(path, _read_json)
+        if record:
+            for key in (record.get("cliSessionId"), record.get("lastAssistantCliSessionId")):
+                if key:
+                    records[key] = record
+    return records
+
+
+def claude_desktop_id(cli_session_id):
+    """The Claude desktop app's local_ id for a Claude Code session it ran, or None."""
+    return (desktop_records().get(cli_session_id) or {}).get("sessionId")
+
+
+def open_in_app(s):
+    """Open the chat in its harness's desktop app. Returns False when the app
+    cannot show it (a Claude Code session started in a terminal)."""
+    if s["tool"] == "claude":
+        local_id = claude_desktop_id(s["id"])
+        if not local_id or not re.fullmatch(r"local_[A-Za-z0-9-]{1,64}", local_id):
+            return False
+        url = f"claude://code/continue?session={local_id}"
+        return subprocess.run(["open", url]).returncode == 0
+    if s["tool"] == "codex":
+        return subprocess.run(["open", f"codex://threads/{quote(s['id'])}"]).returncode == 0
+    # Antigravity has no link to one conversation: open its app on the chat's folder.
+    folder = [s["cwd"]] if s["cwd"] and os.path.isdir(s["cwd"]) else []
+    return subprocess.run(["open", "-a", "Antigravity", *folder]).returncode == 0
+
+
+# --- Pages ----------------------------------------------------------------
+CSS = """
+:root{color-scheme:dark;--bg:#0f1014;--panel:#16171d;--border:#292b33;--muted:#8b8f9c;--accent:#7c6cf0}
+*{box-sizing:border-box}body{margin:0;font:14px/1.5 -apple-system,Inter,system-ui,sans-serif;background:var(--bg);color:#e6e7eb}
+main{max-width:1100px;margin:0 auto;padding:28px 24px}h1{font-size:22px;margin:0 0 16px}a{color:inherit}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.bar input,.bar select{background:var(--panel);color:inherit;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit}.bar input{flex:1;min-width:220px}
+table{width:100%;border-collapse:collapse;table-layout:fixed}th:nth-child(2){width:150px}th:nth-child(3){width:96px}th:nth-child(4){width:130px}td,th{padding:9px 10px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top}th{color:var(--muted);font-weight:500;font-size:12px}
+tr:hover td{background:var(--panel)}.title,.title div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}td:nth-child(2) .muted{overflow-wrap:anywhere}.title a{text-decoration:none}
+.muted{color:var(--muted);font-size:12px}.tag{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--border);font-size:12px;white-space:nowrap}
+table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.prs td:nth-child(2) .title{margin:2px 0}
+h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
+details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
+details[data-key=waiting]>summary h2{color:#f5b041}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
+.tab{padding:7px 12px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{border-color:var(--accent)}
+.live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3fcf6e;margin-right:7px;box-shadow:0 0 6px #3fcf6e}
+.claude{color:#e8a87c}.codex{color:#8fd3a8}.agy{color:#86b6f6}
+.open{display:flex;flex-direction:column;gap:4px;align-items:stretch}button.alt{background:none;border:1px solid var(--border);color:var(--muted);padding:3px 10px;font-size:12px}
+button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}button:hover{filter:brightness(1.1)}
+.msg{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin:10px 0;white-space:pre-wrap;word-break:break-word}
+.msg.user{border-color:#3a3463}.role{font-size:12px;color:var(--muted);margin-bottom:4px}code{background:var(--panel);padding:2px 6px;border-radius:6px}
+"""
+
+
+def page(title, body):
+    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{body}</main></body></html>"
+
+
+APP_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
+
+
+def open_form(s):
+    hidden = (f"<input type=hidden name=tool value={html.escape(s['tool'])}>"
+              f"<input type=hidden name=id value='{html.escape(s['id'])}'>")
+    return (f"<form method=post action=/open class=open>{hidden}"
+            f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
+            f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button></form>")
+
+
+def _rows(sessions):
+    rows = []
+    for s in sessions:
+        project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
+        when = s["updated"][:16].replace("T", " ")
+        search = html.escape(" ".join([s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
+        dot = "<span class=live title='Active now'></span>" if s["active"] else ""
+        wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
+        rows.append(
+            f"<tr data-search='{search}'>"
+            f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['title'] or '(no prompt)')}</a>"
+            f"<div class=muted>{wait}{html.escape(project)}</div></td>"
+            f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']) or '—')}</div></td>"
+            f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
+    return "".join(rows)
+
+
+def _group(title, sessions, key, collapsed=False):
+    if not sessions:
+        return ""
+    return (f"<details data-key={key}{'' if collapsed else ' open'}><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>"
+            f"<table><thead><tr><th>Prompt</th><th>Harness · model</th><th>Last active</th><th></th></tr></thead>"
+            f"<tbody>{_rows(sessions)}</tbody></table></details>")
+
+
+def _pr_table():
+    if _open_prs is None:
+        return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
+    if not _open_prs:
+        return "<p class=muted>None of your chats from the last 24 hours has an open pull request of yours.</p>"
+    by_repo = {}
+    for pr, chats in _open_prs:
+        by_repo.setdefault(pr["repo"], []).append((pr, chats))
+    return "".join(_pr_group(repo, items) for repo, items in by_repo.items())
+
+
+def _pr_group(repo, items):
+    rows = []
+    for pr, chats in items:
+        links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
+                        f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['title'] or '(no prompt)')}</a></div>" for c in chats)
+        search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["title"] for c in chats)]).lower(), quote=True)
+        draft = " <span class=tag>draft</span>" if pr["draft"] else ""
+        rows.append(f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
+                    f"<div class=muted>#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
+                    f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
+    return (f"<details data-key='pr:{html.escape(repo)}' open><summary><h2>{html.escape(repo)} <span class=muted>{len(items)}</span></h2></summary>"
+            f"<table class=prs><thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead><tbody>{''.join(rows)}</tbody></table></details>")
+
+
+def index_page(group):
+    sessions = all_sessions()
+    if group not in HARNESSES and group != "prs":
+        group = "all"
+    tabs = [("all", "All", len(sessions))] + [(k, v, sum(s["tool"] == k for s in sessions)) for k, v in HARNESSES.items()]
+    tabs.append(("prs", "Pull requests", "…" if _open_prs is None else len(_open_prs)))
+    nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
+    shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
+    groups = "" if group == "prs" else _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting")
+    if group == "prs":
+        groups = _pr_table()
+    elif group == "all":
+        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active")
+        groups += "".join(_group(label, [s for s in sessions if s["tool"] == k], k, collapsed=True) for k, label in HARNESSES.items())
+    else:
+        groups += _group(HARNESSES[group], shown, group)
+    groups = groups or "<p class=muted>No chats in the last 24 hours.</p>"
+    body = f"""<h1>Agent sessions <span class=muted>last 24 hours</span></h1>
+<nav class=tabs>{nav}</nav>
+<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus></div>
+{groups}
+<script>
+const q=document.getElementById('q');
+q.addEventListener('input',()=>{{const t=q.value.toLowerCase();for(const s of document.querySelectorAll('details')){{let n=0;
+for(const r of s.querySelectorAll('tbody tr')){{r.hidden=!r.dataset.search.includes(t);n+=!r.hidden;}}s.hidden=n===0;if(t)s.open=true;}}}});
+// Remember which groups you opened or closed, and refresh every 30 s while you are not searching.
+const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{{}}');
+for(const d of document.querySelectorAll('details')){{if(d.dataset.key in saved)d.open=saved[d.dataset.key];
+d.addEventListener('toggle',()=>{{if(!q.value){{saved[d.dataset.key]=d.open;sessionStorage.setItem(KEY,JSON.stringify(saved));}}}});}}
+setInterval(()=>{{if(!q.value&&document.visibilityState==='visible')location.reload();}},30000);
+</script>"""
+    return page("Agent sessions", body)
+
+
+def find(tool, sid):
+    return next((s for s in all_sessions() if s["tool"] == tool and s["id"] == sid), None)
+
+
+def session_page(s):
+    msgs = "".join(f"<div class='msg {r}'><div class=role>{r} · {html.escape(ts[:16].replace('T', ' '))}</div>{html.escape(t)}</div>" for r, t, ts in s["messages"])
+    note = "<p class=muted>Antigravity keeps full transcripts in a binary format; this shows its summary. Open it to see everything.</p>" if s["tool"] == "agy" else ""
+    body = f"""<p><a href=/>← All sessions</a></p><h1>{html.escape(s['title'] or '(no prompt)')}</h1>
+<p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
+<p>{open_form(s)} <code>{html.escape(resume_command(s))}</code></p>{note}{msgs}"""
+    return page(s["title"] or "Session", body)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, status, body, ctype="text/html; charset=utf-8", headers=()):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        qs = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/":
+            return self._send(200, index_page(qs.get("g", "all")))
+        if url.path == "/s":
+            s = find(qs.get("tool"), qs.get("id"))
+            return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))
+        self._send(404, "not found", "text/plain")
+
+    def do_POST(self):
+        # Only this page may open sessions: refuse requests from other sites.
+        origin = self.headers.get("Origin", "")
+        if origin not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
+            return self._send(403, "forbidden", "text/plain")
+        length = int(self.headers.get("Content-Length", 0))
+        form = {k: v[0] for k, v in parse_qs(self.rfile.read(min(length, 4096)).decode()).items()}
+        s = find(form.get("tool"), form.get("id"))
+        if not s:
+            return self._send(404, "no such session", "text/plain")
+        # Prefer the harness's own app; use Terminal when asked, or when the app cannot show this chat.
+        if form.get("where") == "terminal" or not open_in_app(s):
+            open_in_terminal(resume_command(s))
+        self._send(303, "", headers=[("Location", self.headers.get("Referer") or "/")])
+
+    def log_message(self, *args):
+        pass
+
+
+def notify(title, message):
+    script = f"display notification {json.dumps(message)} with title {json.dumps(title)} sound name \"Glass\""
+    subprocess.run(["osascript", "-e", script], check=False)
+
+
+_open_prs = None  # the watcher's latest open_pull_requests(); None until its first pass
+
+
+def watch_for_waiting(interval=30):
+    """Send a macOS notification when a chat starts waiting for you, and keep
+    the open pull requests fresh. Chats already waiting when this starts are
+    not announced."""
+    global _open_prs
+    seen = None
+    while True:
+        try:
+            sessions = all_sessions()
+            _open_prs = open_pull_requests(sessions)
+            waiting = {(s["tool"], s["id"], s["waiting"]): s for s in sessions if s["waiting"]}
+            if seen is not None:
+                for key in waiting.keys() - seen:
+                    s = waiting[key]
+                    notify(f"{HARNESSES[s['tool']]}: {s['waiting']}", s["title"] or os.path.basename(s["cwd"]))
+            seen = set(waiting)
+        except Exception as error:  # keep watching whatever one pass hits
+            print("watch:", error)
+        time.sleep(interval)
+
+
+if __name__ == "__main__":
+    threading.Thread(target=watch_for_waiting, daemon=True).start()
+    print(f"Agent sessions on http://127.0.0.1:{PORT}")
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
