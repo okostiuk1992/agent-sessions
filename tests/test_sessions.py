@@ -153,6 +153,11 @@ class Projects(unittest.TestCase):
         self.assertEqual(m.project_labels(["~/work/api", "~/home/api", "~/x/web"]),
                          {"~/work/api": "api (work)", "~/home/api": "api (home)", "~/x/web": "web"})
 
+    def test_remote_urls_name_their_repository(self):
+        remotes = ("origin\thttps://github.com/a/b.git (fetch)\nwork\tgit@github.com-work:Org/Repo (push)\n"
+                   "x\tssh://git@github.com/e/f.git/ (push)\ny\tgit@gitlab.com:g/h.git (push)\n")
+        self.assertEqual(m.REMOTE_REPO.findall(remotes), ["a/b", "Org/Repo", "e/f"])
+
     def test_html_leads_with_the_name(self):
         out = m.project_html("~/code/<app>")
         self.assertIn("<b class=pname>&lt;app&gt;</b> <span class=muted>~/code</span>", out)

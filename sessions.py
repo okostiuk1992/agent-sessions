@@ -938,6 +938,18 @@ def _pr_table(prs):
                    for p, rows in groups.items())
 
 
+REMOTE_REPO = re.compile(r"github\.com[^:/\s]*[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?\s")
+
+
+@functools.cache
+def github_repos(project):
+    """The GitHub repositories ("owner/repo", lowercased) a project's git
+    remotes point at. SSH host aliases such as github.com-work count."""
+    folder = os.path.expanduser(project)
+    remotes = _git(folder, "remote", "-v") if os.path.isdir(folder) else None
+    return {m.lower() for m in REMOTE_REPO.findall(remotes or "")}
+
+
 def projects_of_chat(s):
     """Every project a chat belongs to: its folder's, and any it left unpushed work in."""
     return {project_of(s), *(main_repo(w["root"]) for w in s["work"])}
@@ -973,7 +985,8 @@ def index_page(group, project=""):
     sessions = [s for s in everything if not s["archived"]]
     archived = [s for s in everything if s["archived"]]
     prs = _open_prs if _open_prs is None or not project else \
-        [(pr, chats) for pr, chats in _open_prs if any(project in projects_of_chat(c) for c in chats)]
+        [(pr, chats) for pr, chats in _open_prs if pr["repo"].lower() in github_repos(project)
+         or any(project in projects_of_chat(c) for c in chats)]
     if group not in ("active", "prs", "archived", *LISTS):
         group = "active"
     tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"] or s["stalled"]) for s in sessions))]
