@@ -116,12 +116,16 @@ def parse_claude(path):
             if block.get("type") == "tool_use":
                 s["pending"][block.get("id")] = block.get("name", "")
                 path = (block.get("input") or {}).get("file_path") or (block.get("input") or {}).get("notebook_path")
+                if block.get("name", "").endswith("wrap_up"):
+                    # The desktop app's end-of-turn box; its "ask" is a question waiting for your answer.
+                    s["ask"] = ((block.get("input") or {}).get("ask") or "").strip()
                 if block.get("name") in EDIT_TOOLS and isinstance(path, str):
                     s["edited"][path] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
             elif block.get("type") == "tool_result":
                 s["done"].add(block.get("tool_use_id"))
         if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
             s["messages"].append(("user", _text(m["content"]), d.get("timestamp", "")))
+            s["ask"] = ""  # you answered
         elif d.get("type") == "assistant":
             if m.get("model") and not m["model"].startswith("<") and m["model"] not in s["models"]:
                 s["models"].append(m["model"])
@@ -324,6 +328,8 @@ def waiting_reason(s, now, record=None):
     with no result is not enough: it may just be a long-running command."""
     if any(name in QUESTION_TOOLS for name in s["pending"]):
         return "Asked you a question"
+    if s.get("ask"):
+        return s["ask"]
     if record is not None:
         return desktop_waiting(record)
     last = s["messages"][-1] if s["messages"] else None
