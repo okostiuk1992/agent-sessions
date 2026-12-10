@@ -240,8 +240,8 @@ def archive(s):
     set_hidden(f"{s['tool']}:{s['id']}", True)
 
 
-def all_sessions(include_archived=False):
-    """Chats with activity in the last day, newest first. Machinist jobs are left out."""
+def all_sessions():
+    """Chats with activity in the last day, archived ones marked, newest first. Machinist jobs are left out."""
     now = time.time()
     sessions = []
     files = [(p, parse_claude) for p in glob.glob(os.path.join(HOME, ".claude/projects/*/*.jsonl"))]
@@ -260,7 +260,7 @@ def all_sessions(include_archived=False):
     archived = hidden()
     for s in sessions:
         s["archived"] = f"{s['tool']}:{s['id']}" in archived
-    sessions = [s for s in sessions if (include_archived or not s["archived"]) and s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
+    sessions = [s for s in sessions if s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
                 and not (records.get(s["id"]) or {}).get("isArchived")]
     for s in sessions:
         s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
@@ -701,7 +701,7 @@ def projects_of_chat(s):
 
 
 def index_page(group, project=""):
-    everything = all_sessions(include_archived=True)
+    everything = snapshot()
     latest = {}  # project -> its newest chat activity
     for s in everything:
         for name in projects_of_chat(s):
@@ -790,8 +790,8 @@ setInterval(()=>{{if(!q.value&&document.visibilityState==='visible')location.rel
     return page("Agent sessions", body)
 
 
-def find(tool, sid, include_archived=False):
-    return next((s for s in all_sessions(include_archived) if s["tool"] == tool and s["id"] == sid), None)
+def find(tool, sid):
+    return next((s for s in snapshot() if s["tool"] == tool and s["id"] == sid), None)
 
 
 def session_page(s):
@@ -821,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
             return self._send(200, index_page(qs.get("g", "all"), unquote(cookies.get("project", ""))))
         if url.path == "/s":
-            s = find(qs.get("tool"), qs.get("id"), include_archived=True)
+            s = find(qs.get("tool"), qs.get("id"))
             return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))
         self._send(404, "not found", "text/plain")
 
@@ -832,15 +832,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(min(length, 4096)).decode()).items()}
-        s = find(form.get("tool"), form.get("id"), include_archived=True)
+        s = find(form.get("tool"), form.get("id"))
         if not s:
             return self._send(404, "no such session", "text/plain")
         back = [("Location", self.headers.get("Referer") or "/")]
         if self.path == "/archive":
             archive(s)
+            snapshot(refresh=True)
             return self._send(303, "", headers=back)
         if self.path == "/unarchive":
             set_hidden(f"{s['tool']}:{s['id']}", False)
+            snapshot(refresh=True)
             return self._send(303, "", headers=back)
         if self.path != "/open":
             return self._send(404, "not found", "text/plain")
@@ -859,6 +861,15 @@ def notify(title, message):
 
 
 _open_prs = None  # the watcher's latest open_pull_requests(); None until its first pass
+_snapshot = None  # the watcher's latest all_sessions()
+
+
+def snapshot(refresh=False):
+    """Every chat as the watcher last saw it: pages read this instead of rescanning."""
+    global _snapshot
+    if refresh or _snapshot is None:
+        _snapshot = all_sessions()
+    return _snapshot
 
 
 def watch_for_waiting(interval=30):
@@ -869,7 +880,7 @@ def watch_for_waiting(interval=30):
     seen = None
     while True:
         try:
-            sessions = all_sessions()
+            sessions = [s for s in snapshot(refresh=True) if not s["archived"]]
             _open_prs = open_pull_requests(sessions)
             # One notice per chat and reason: waiting for you, or ready for review.
             notices = {}
