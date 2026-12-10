@@ -284,7 +284,7 @@ def approval_request(raw):
 
 
 def antigravity_sessions():
-    found = {}
+    found, headless = {}, set()
     for app in ("antigravity-cli", "antigravity"):
         db = os.path.join(HOME, ".gemini", app, "conversation_summaries.db")
         if not os.path.exists(db):
@@ -296,6 +296,10 @@ def antigravity_sessions():
             con = sqlite3.connect(os.path.join(tmp, "s.db"))
             rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status,raw_summary"
                                " FROM conversation_summaries WHERE nesting_depth=0").fetchall()
+            # One-shot runs of the agy command (agy -p "…"): started from the command line, with no
+            # turn of yours after the prompt. They are jobs, not chats; only the app's file says so.
+            headless.update(cid for cid, in con.execute("SELECT conversation_id FROM conversation_summaries"
+                                                         " WHERE source='CORTEX_TRAJECTORY_SOURCE_CLI' AND last_user_input_step_index<0"))
             con.close()
         for cid, title, preview, workspaces, updated, steps, status, raw in rows:
             try:
@@ -309,7 +313,7 @@ def antigravity_sessions():
                           "pending": [], "turn_open": status == "CASCADE_RUN_STATUS_RUNNING", "prs": set(), "edited": {},
                           "question": approval_request(raw)}
             found[cid]["ask"] = "Waiting for your approval" if found[cid]["question"] else ""
-    return list(found.values())
+    return [s for cid, s in found.items() if cid not in headless]
 
 
 # --- Archive --------------------------------------------------------------
