@@ -250,7 +250,9 @@ def all_sessions(include_archived=False):
         s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
         s["active"] = now - s["ts"] <= ACTIVE
         s["work"] = unpushed_work(s)
-        s["waiting"] = waiting_reason(s, now, records.get(s["id"]) if s["tool"] == "claude" else None)
+        record = records.get(s["id"]) if s["tool"] == "claude" else None
+        s["waiting"] = waiting_reason(s, now, record)
+        s["review"] = "" if s["waiting"] else review_note(record)
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
 
 
@@ -271,6 +273,16 @@ def desktop_waiting(record):
     if summary.get("status_category") == "blocked":
         return summary.get("needs_action") or "Blocked on you"
     return ""
+
+
+def review_note(record):
+    """The Claude desktop app's note when a chat's latest turn finished with work ready to review, or ""."""
+    if not record or record.get("postTurnSummaryFor") != record.get("lastAssistantUuid"):
+        return ""
+    summary = record.get("postTurnSummary") or {}
+    if summary.get("status_category") != "review_ready":
+        return ""
+    return summary.get("status_detail") or "Ready for review"
 
 
 def waiting_reason(s, now, record=None):
@@ -459,7 +471,8 @@ tr:hover td{background:var(--panel)}.title,.title div{overflow:hidden;text-overf
 table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.prs td:nth-child(2) .title{margin:2px 0}
 .proj>summary{padding:0;margin:12px 0 4px;display:flex;align-items:center;gap:0;padding:7px 12px;background:var(--panel);border-left:3px solid var(--accent);border-radius:6px}
 .proj h3{font-size:14px;font-weight:600;color:#e6e7eb;margin:0;display:inline}.proj:not([open])>summary{margin-bottom:0}
-.proj h3 .muted{font-weight:400}details[data-key=work] .proj>summary{border-left-color:#e07ad8}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
+.proj h3 .muted{font-weight:400}details[data-key=work] .proj>summary{border-left-color:#e07ad8}
+details[data-key=review]>summary h2{color:#4fd1a5}details[data-key=review] .proj>summary{border-left-color:#4fd1a5}.review{color:#4fd1a5;margin-right:8px}.review::before{content:"✓ "}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
@@ -514,6 +527,8 @@ def _rows(sessions):
         search = html.escape(" ".join([s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
         wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
+        if s["review"]:
+            wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
         labels = "".join(_work_badge(w) for w in s["work"])
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
@@ -599,13 +614,15 @@ def index_page(group):
         tabs.append(("archived", "Archived", len(archived)))
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
-    groups = "" if group in ("prs", "archived") else _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting")
+    groups = "" if group in ("prs", "archived") else (
+        _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)])
+        + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
     if group == "archived":
         groups = _group("Archived on this page", archived, "archived")
     elif group == "prs":
         groups = _pr_table()
     elif group == "all":
-        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
+        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"] and not s["review"]], "active", projects_of=lambda s: [project_of(s)])
         groups += _group("Not pushed", [s for s in sessions if s["work"]], "work",
                          projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])))
     else:
