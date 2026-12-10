@@ -907,36 +907,49 @@ def snapshot(refresh=False):
     return _snapshot
 
 
+PR_ALERTS = {"failing": "checks failing", "CHANGES_REQUESTED": "changes requested"}
+
+
+def notices(sessions, prs):
+    """What deserves a notification now: key -> (title, message). A key that
+    was not there on the last pass is announced once."""
+    found = {}
+    for s in sessions:
+        name = s["title"] or os.path.basename(s["cwd"])
+        # kind, the notice (empty: none), and what makes it new when it changes
+        for kind, reason, detail in (("wait", s["waiting"], s["waiting"]),
+                                     ("overlap", "Same files as another chat" if s["overlap"] else "", tuple(sorted(s["overlap"]))),
+                                     ("stalled", "Stalled" if s["stalled"] else "", ""),
+                                     ("review", "Ready for review" if s["review"] else "", s["review"])):
+            if reason:
+                found[(s["tool"], s["id"], kind, detail)] = (f"{HARNESSES[s['tool']]}: {reason}", name)
+    # Your pull requests: CI starts failing, or a reviewer asks for changes.
+    for pr, _chats in prs or []:
+        for state in (pr["checks"], pr["review"]):
+            if state in PR_ALERTS:
+                found[("pr", pr["repo"], pr["number"], state)] = (f"Pull request: {PR_ALERTS[state]}", f"{pr['repo']}#{pr['number']} {pr['title']}")
+    return found
+
+
 def watch_for_waiting(interval=30):
-    """Send a macOS notification when a chat starts waiting for you, stalls or
-    becomes ready for review, and keep the open pull requests fresh. Chats already in
-    that state when this starts are not announced."""
+    """Send a macOS notification when a chat starts waiting for you, stalls,
+    overlaps another chat or becomes ready for review, or one of your pull
+    requests starts failing or gets changes requested; and keep the open pull
+    requests fresh. What is already so when this starts is not announced."""
     global _open_prs
     seen = None
     while True:
         try:
             sessions = [s for s in snapshot(refresh=True) if not s["archived"]]
             _open_prs = open_pull_requests(sessions)
-            # One notice per chat and reason: waiting for you, or ready for review.
-            notices = {}
-            for s in sessions:
-                if s["waiting"]:
-                    notices[(s["tool"], s["id"], "wait", s["waiting"])] = (s["waiting"], s)
-                if s["overlap"]:
-                    notices[(s["tool"], s["id"], "overlap", tuple(sorted(s["overlap"])))] = ("Same files as another chat", s)
-                if s["stalled"]:
-                    notices[(s["tool"], s["id"], "stalled", "")] = ("Stalled", s)
-                if s["review"]:
-                    notices[(s["tool"], s["id"], "review", s["review"])] = ("Ready for review", s)
+            now = notices(sessions, _open_prs)
             if seen is not None:
-                for key in notices.keys() - seen:
-                    reason, s = notices[key]
-                    notify(f"{HARNESSES[s['tool']]}: {reason}", s["title"] or os.path.basename(s["cwd"]))
-            seen = set(notices)
+                for key in now.keys() - seen:
+                    notify(*now[key])
+            seen = set(now)
         except Exception as error:  # keep watching whatever one pass hits
             print("watch:", error)
         time.sleep(interval)
-
 
 if __name__ == "__main__":
     threading.Thread(target=watch_for_waiting, daemon=True).start()

@@ -116,5 +116,20 @@ class Checks(unittest.TestCase):
         self.assertEqual(m._checks([]), "")
 
 
+class Notices(unittest.TestCase):
+    def test_pull_request_alerts(self):
+        pr = {"repo": "o/r", "number": 7, "title": "Fix", "checks": "failing", "review": "CHANGES_REQUESTED"}
+        found = m.notices([], [(pr, [])])
+        self.assertEqual(found[("pr", "o/r", 7, "failing")], ("Pull request: checks failing", "o/r#7 Fix"))
+        self.assertIn(("pr", "o/r", 7, "CHANGES_REQUESTED"), found)
+        self.assertEqual(m.notices([], [({**pr, "checks": "passing", "review": "APPROVED"}, [])]), {})
+        self.assertEqual(m.notices([], None), {})
+
+    def test_chat_notices(self):
+        s = {"tool": "codex", "id": "c1", "title": "T", "cwd": "/w", "waiting": "Asked you a question",
+             "overlap": {}, "stalled": False, "review": ""}
+        self.assertEqual(list(m.notices([s], []).values()), [("Codex: Asked you a question", "T")])
+
+
 if __name__ == "__main__":
     unittest.main()
