@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 PORT = 7340
 RECENT = 24 * 3600  # show chats with activity in the last day
-ACTIVE = 10 * 60  # a chat touched this recently counts as active now
+STALE = 10 * 60  # an open turn with no writes for this long was interrupted, not running
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 PR_TTL = 120  # seconds to keep a pull request's status before asking GitHub again
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -123,10 +123,14 @@ def parse_claude(path):
                     s["edited"][path] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
             elif block.get("type") == "tool_result":
                 s["done"].add(block.get("tool_use_id"))
+                s["turn_open"] = True  # the agent goes on with the result
         if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
             s["messages"].append(("user", _text(m["content"]), d.get("timestamp", "")))
             s["ask"] = ""  # you answered
+            s["turn_open"] = True
         elif d.get("type") == "assistant":
+            if m.get("stop_reason"):
+                s["turn_open"] = m["stop_reason"] != "end_turn"
             if m.get("model") and not m["model"].startswith("<") and m["model"] not in s["models"]:
                 s["models"].append(m["model"])
             if _text(m.get("content")).strip():
@@ -243,7 +247,7 @@ def all_sessions(include_archived=False):
         # The file's time is only a first cut: apps append bookkeeping to old chats.
         if now - mtime <= RECENT and (session := _cached(path, parse)):
             ts = _epoch(session.get("last")) or mtime
-            sessions.append({**session, "ts": ts, "updated": _iso(ts)})
+            sessions.append({**session, "ts": ts, "updated": _iso(ts), "mtime": mtime})
     try:
         sessions += [s for s in antigravity_sessions() if now - s["ts"] <= RECENT]
     except (OSError, sqlite3.Error, ValueError):
@@ -256,7 +260,8 @@ def all_sessions(include_archived=False):
                 and not (records.get(s["id"]) or {}).get("isArchived")]
     for s in sessions:
         s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
-        s["active"] = now - s["ts"] <= ACTIVE
+        # Active: the agent is generating or a tool is running right now.
+        s["active"] = s["turn_open"] and now - s.get("mtime", s["ts"]) <= STALE
         s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
         record = records.get(s["id"]) if s["tool"] == "claude" else None
         s["waiting"] = waiting_reason(s, now, record)
