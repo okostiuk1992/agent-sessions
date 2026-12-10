@@ -553,7 +553,7 @@ h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
 .title .labels{white-space:normal;font-size:12px}.work{color:#e07ad8;margin-right:10px;display:inline-block}.work::before{content:"⇡ "}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
-.tab{padding:7px 12px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{border-color:var(--accent)}
+.tabs{overflow-x:auto;scrollbar-width:none}.tab{white-space:nowrap;flex:none;padding:7px 12px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{border-color:var(--accent)}
 .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3fcf6e;margin-right:7px;box-shadow:0 0 6px #3fcf6e}
 .claude{color:#e8a87c}.codex{color:#8fd3a8}.agy{color:#86b6f6}
 .open{display:flex;flex-direction:column;gap:4px;align-items:stretch}button.alt{background:none;border:1px solid var(--border);color:var(--muted);padding:3px 10px;font-size:12px}
@@ -595,7 +595,9 @@ def _work_badge(w):
     return f"<span class=work title='{html.escape(files, quote=True)}'>{html.escape(where)}: {', '.join(parts)}</span>"
 
 
-def _rows(sessions):
+def _rows(sessions, in_project=False, group=""):
+    """Table rows. Under a project heading the folder is not repeated, and a
+    group's own state (such as Ready for review) is not repeated on each row."""
     rows = []
     for s in sessions:
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
@@ -603,15 +605,15 @@ def _rows(sessions):
         search = html.escape(" ".join([s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
         wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
-        if s["review"]:
+        if s["review"] and group != "review":
             wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
         labels = "".join(_work_badge(w) for w in s["work"])
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
             f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['title'] or '(no prompt)')}</a>"
-            f"<div class=muted>{wait}{html.escape(project)}</div>{labels}</td>"
-            f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']) or '—')}</div></td>"
+            f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{labels}</td>"
+            f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
             f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
 
@@ -647,9 +649,9 @@ def _group(title, sessions, key, projects_of=None):
                 projects.setdefault(name, []).append(s)
         body = "".join(f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
                        f"<summary><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3></summary>"
-                       f"<table>{TABLE_HEAD}<tbody>{_rows(items)}</tbody></table></details>" for name, items in projects.items())
+                       f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table></details>" for name, items in projects.items())
     else:
-        body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions)}</tbody></table>"
+        body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
     return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
 
 
@@ -716,7 +718,8 @@ def index_page(group):
     elif group == "all":
         groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
     else:
-        groups += _group(HARNESSES[group], shown, group)
+        # The tab already names the harness: a plain list, no heading.
+        groups += f"<details data-key={group} open><summary hidden></summary><table>{TABLE_HEAD}<tbody>{_rows(shown)}</tbody></table></details>" if shown else ""
     groups = groups or ("<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under its harness tab.</p>"
                         if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
     body = f"""<h1>Agent sessions <span class=muted>last 24 hours</span></h1>
