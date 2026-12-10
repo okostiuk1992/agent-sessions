@@ -719,7 +719,7 @@ def index_page(group):
         groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
     else:
         # The tab already names the harness: a plain list, no heading.
-        groups += f"<details data-key={group} open><summary hidden></summary><table>{TABLE_HEAD}<tbody>{_rows(shown)}</tbody></table></details>" if shown else ""
+        groups += f"<table>{TABLE_HEAD}<tbody>{_rows(shown)}</tbody></table>" if shown else ""
     groups = groups or ("<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under its harness tab.</p>"
                         if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
     body = f"""<h1>Agent sessions <span class=muted>last 24 hours</span></h1>
