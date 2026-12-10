@@ -457,7 +457,8 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}th:nth-child(2){wid
 tr:hover td{background:var(--panel)}.title,.title div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}td:nth-child(2) .muted{overflow-wrap:anywhere}.title a{text-decoration:none}
 .muted{color:var(--muted);font-size:12px}.tag{display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--border);font-size:12px;white-space:nowrap}
 table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.prs td:nth-child(2) .title{margin:2px 0}
-.proj h3{font-size:13px;font-weight:500;color:var(--muted);margin:14px 0 2px 16px}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
+.proj h3{font-size:14px;font-weight:600;color:#e6e7eb;margin:16px 0 4px;padding:7px 12px;background:var(--panel);border-left:3px solid var(--accent);border-radius:6px}
+.proj h3 .muted{font-weight:400}details[data-key=work] .proj h3{border-left-color:#e07ad8}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
@@ -531,21 +532,27 @@ def project_of(s):
     if not s["cwd"]:
         return "(no folder)"
     state = repo_state(s["cwd"])
-    root = state["root"] if state else s["cwd"]
-    # A git worktree belongs to the repository it was made from.
-    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir") if state else None
+    return main_repo(state["root"]) if state else s["cwd"].replace(HOME, "~")
+
+
+def main_repo(root):
+    """A repository's folder, shortened; a git worktree belongs to the repository it was made from."""
+    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")
     if common and common.strip().endswith("/.git"):
         root = os.path.dirname(common.strip())
     return root.replace(HOME, "~")
 
 
-def _group(title, sessions, key, by_project=False):
+def _group(title, sessions, key, projects_of=None):
+    """A collapsible group. With projects_of, rows are split under project
+    headings; a chat listed under several projects appears under each."""
     if not sessions:
         return ""
-    if by_project:
+    if projects_of:
         projects = {}
         for s in sessions:
-            projects.setdefault(project_of(s), []).append(s)
+            for name in projects_of(s):
+                projects.setdefault(name, []).append(s)
         body = "".join(f"<div class=proj><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3>"
                        f"<table>{TABLE_HEAD}<tbody>{_rows(items)}</tbody></table></div>" for name, items in projects.items())
     else:
@@ -596,8 +603,9 @@ def index_page(group):
     elif group == "prs":
         groups = _pr_table()
     elif group == "all":
-        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", by_project=True)
-        groups += _group("Not pushed", [s for s in sessions if s["work"]], "work")
+        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
+        groups += _group("Not pushed", [s for s in sessions if s["work"]], "work",
+                         projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])))
     else:
         groups += _group(HARNESSES[group], shown, group)
     groups = groups or ("<p class=muted>Nothing waiting, active or unpushed. Every chat from the last 24 hours is under its harness tab.</p>"
