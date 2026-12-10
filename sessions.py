@@ -429,13 +429,23 @@ def antigravity_work(s, claimed):
 
 
 # --- Pull requests --------------------------------------------------------
+def _gh_run(args, **kwargs):
+    """Run gh from the home folder: inside a repository gh takes its host from
+    the git remote, and an SSH host alias there breaks every call."""
+    return subprocess.run(args, capture_output=True, text=True, cwd=HOME, **kwargs)
+
+
 def _gh_accounts():
     """Your GitHub accounts and their tokens, from the gh CLI."""
-    status = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True)
-    out = status.stdout + status.stderr
+    # JSON, because the plain output leaves names out when not run in a terminal.
+    status = _gh_run(["gh", "auth", "status", "--json", "hosts"])
+    try:
+        logins = [a["login"] for a in json.loads(status.stdout)["hosts"]["github.com"] if a.get("state") == "success"]
+    except (ValueError, KeyError, TypeError):
+        logins = []
     accounts = {}
-    for login in dict.fromkeys(re.findall(r"account ([A-Za-z0-9-]+)", out)):
-        token = subprocess.run(["gh", "auth", "token", "-u", login], capture_output=True, text=True).stdout.strip()
+    for login in dict.fromkeys(logins):
+        token = _gh_run(["gh", "auth", "token", "-u", login]).stdout.strip()
         if token:
             accounts[login] = token
     return accounts
@@ -457,7 +467,7 @@ def pull_request(repo, number):
     owner = repo.split("/")[0].lower()
     # Try the account named like the owner first; the rest only when it cannot see the repository.
     for _, token in sorted(_accounts.items(), key=lambda item: item[0].lower() != owner):
-        result = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{number}"], capture_output=True, text=True,
+        result = _gh_run(["gh", "api", f"repos/{repo}/pulls/{number}"],
                                 env={**os.environ, "GH_TOKEN": token})
         if result.returncode == 0:
             d = json.loads(result.stdout)
@@ -551,6 +561,8 @@ table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.p
 details[data-key=review]>summary h2{color:#4fd1a5}details[data-key=review] .proj>summary{border-left-color:#4fd1a5}.review{color:#4fd1a5;margin-right:8px}.review::before{content:"✓ "}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}.top h1{margin:0}
 #proj{background:var(--panel);color:inherit;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;max-width:100%}
+.badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:999px;font-size:12px;font-weight:600;line-height:18px;text-align:center;color:#111}
+.b-waiting{background:#f5b041}.b-review{background:#4fd1a5}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
@@ -711,7 +723,9 @@ def index_page(group, project=""):
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
-    nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
+    # Waiting and Ready for review stand out with a coloured badge while they hold chats.
+    count = lambda k, n: f"<span class='badge b-{k}'>{n}</span>" if k in ("waiting", "review") and n else f"<span class=muted>{n}</span>"
+    nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} {count(k, n)}</a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
     groups = "" if group in ("waiting", "review", "work", "prs", "archived", *HARNESSES) else (
         ("" if group == "all" else _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)]))
