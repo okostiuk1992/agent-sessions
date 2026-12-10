@@ -508,7 +508,7 @@ def _same_branch(state, branch, edit_cwd):
 
 
 def mark_overlaps(sessions):
-    """Set s["overlap"]: other chat's title -> files both chats edited whose
+    """Set s["overlap"]: other chat ("tool:id") -> {"title", "files"}, the files both chats edited whose
     changes are still not pushed, so two agents may be overwriting each other.
     The same edit time in both is one edit copied into a forked chat."""
     editors = {}
@@ -521,7 +521,8 @@ def mark_overlaps(sessions):
         for s, at in chats:
             for other, other_at in chats:
                 if other is not s and other_at != at:
-                    s["overlap"].setdefault(other["title"] or "(no prompt)", []).append(full.replace(HOME, "~"))
+                    entry = s["overlap"].setdefault(f"{other['tool']}:{other['id']}", {"title": other["title"] or "(no prompt)", "files": []})
+                    entry["files"].append(full.replace(HOME, "~"))
 
 
 def _unchanged_since(full, edited_at):
@@ -738,9 +739,9 @@ def _rows(sessions, in_project=False, group=""):
             wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
         labels = "".join(_work_badge(w) for w in s["work"])
         if s["overlap"]:
-            files = {f for fs in s["overlap"].values() for f in fs}
-            names = ", ".join(t[:40] for t in s["overlap"])
-            hover = "\n".join(f"{t}: {f}" for t, fs in s["overlap"].items() for f in fs)
+            files = {f for o in s["overlap"].values() for f in o["files"]}
+            names = ", ".join(o["title"][:40] for o in s["overlap"].values())
+            hover = "\n".join(f"{o['title']}: {f}" for o in s["overlap"].values() for f in o["files"])
             labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
                        f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
         labels = f"<div class=labels>{labels}</div>" if labels else ""

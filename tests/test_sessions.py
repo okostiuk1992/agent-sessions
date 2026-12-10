@@ -104,6 +104,26 @@ class CodexTranscript(unittest.TestCase):
         self.assertIsNone(m.parse_codex(transcript([codex("session_meta", id="c2", parent_thread_id="c1")])))
 
 
+class Overlaps(unittest.TestCase):
+    def test_same_title_chats_stay_apart(self):
+        chats = [{"tool": "claude", "id": i, "title": "Same", "archived": False} for i in "abc"]
+        edits = {"a": {"/r/x.py": 1}, "b": {"/r/x.py": 2}, "c": {"/r/x.py": 3}}
+        old = m.outstanding_edits
+        m.outstanding_edits = lambda s: edits[s["id"]]
+        self.addCleanup(setattr, m, "outstanding_edits", old)
+        m.mark_overlaps(chats)
+        self.assertEqual(sorted(chats[0]["overlap"]), ["claude:b", "claude:c"])
+        self.assertEqual(chats[0]["overlap"]["claude:b"], {"title": "Same", "files": ["/r/x.py"]})
+
+    def test_forked_copy_of_one_edit_is_not_an_overlap(self):
+        chats = [{"tool": "claude", "id": i, "title": i, "archived": False} for i in "ab"]
+        old = m.outstanding_edits
+        m.outstanding_edits = lambda s: {"/r/x.py": 5}
+        self.addCleanup(setattr, m, "outstanding_edits", old)
+        m.mark_overlaps(chats)
+        self.assertEqual(chats[0]["overlap"], {})
+
+
 class Checks(unittest.TestCase):
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}
