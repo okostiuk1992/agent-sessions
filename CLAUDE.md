@@ -4,7 +4,7 @@ A local page (`sessions.py`, port 7340; its CSS and JavaScript in `static/`) for
 
 - Python standard library only. External commands: `git`, `gh`, `osascript`, `open`.
 - Test: `python3 -m unittest discover tests`. Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
-- After a change, restart the server: it does not reload code.
+- The server restarts itself (same process, `os.execv`) within a second of a change to `sessions.py` or `static/`, once the new code imports; until then the old code keeps serving. `server.log` says which.
 
 ## Where the data comes from
 

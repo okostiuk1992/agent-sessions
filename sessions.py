@@ -14,6 +14,7 @@ import shlex
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -997,7 +998,31 @@ def watch_for_waiting(interval=30):
             print("watch:", error)
         time.sleep(interval)
 
+def reload_on_change():
+    """Restart this server when sessions.py or static/ changes, once the new
+    code imports; until then the old code keeps serving."""
+    def stamp():
+        return {f: os.path.getmtime(f) for f in [os.path.abspath(__file__), *glob.glob(os.path.join(STATIC, "*"))]}
+    last = stamp()
+    while True:
+        time.sleep(1)
+        try:
+            now = stamp()
+        except OSError:  # a file mid-save
+            continue
+        if now == last:
+            continue
+        last = now
+        check = subprocess.run([sys.executable, "-c", "import sessions"], cwd=os.path.dirname(STATIC), capture_output=True, text=True)
+        if check.returncode:
+            print("reload skipped:", (check.stderr.strip().splitlines() or ["?"])[-1], flush=True)
+            continue
+        print("code changed: restarting", flush=True)
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+
+
 if __name__ == "__main__":
     threading.Thread(target=watch_for_waiting, daemon=True).start()
+    threading.Thread(target=reload_on_change, daemon=True).start()
     print(f"Agent sessions on http://127.0.0.1:{PORT}")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
