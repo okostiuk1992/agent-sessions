@@ -158,6 +158,9 @@ class Projects(unittest.TestCase):
                    "x\tssh://git@github.com/e/f.git/ (push)\ny\tgit@gitlab.com:g/h.git (push)\n")
         self.assertEqual(m.REMOTE_REPO.findall(remotes), ["a/b", "Org/Repo", "e/f"])
 
+    def test_every_tab_says_what_a_project_filter_hid(self):
+        self.assertEqual(set(m.EMPTY_FILTERED), {"active", "prs", "archived", *m.LISTS})
+
     def test_html_leads_with_the_name(self):
         out = m.project_html("~/code/<app>")
         self.assertIn("<b class=pname>&lt;app&gt;</b> <span class=muted>~/code</span>", out)

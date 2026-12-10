@@ -41,3 +41,4 @@ table.md{width:auto;table-layout:auto;margin:6px 0 10px;font-size:13px}table.md 
 .pdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);margin-right:7px;vertical-align:1px}.pname{font-weight:600;color:#e6e7eb}.proj h3 .muted{font-size:12px;margin-left:4px}.proj h3 .count{color:var(--muted);font-weight:400;margin-left:8px}
 .pchip{display:inline-block;margin-right:8px}.pchip .pname{font-weight:500;color:#c4c6ce}
 .times{white-space:nowrap}.times span{display:inline-block;width:30px;opacity:.7}
+.empty{color:var(--muted);padding:28px 0;text-align:center}.empty a{color:#9d8ff7;margin-left:6px}.empty .pname{color:#e6e7eb}

@@ -15,3 +15,5 @@ const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getIte
 for(const d of document.querySelectorAll('details')){if(d.dataset.key in saved)d.open=saved[d.dataset.key];
 d.addEventListener('toggle',()=>{if(!q.value){saved[d.dataset.key]=d.open;sessionStorage.setItem(KEY,JSON.stringify(saved));}});}
 setInterval(()=>{if(!q.value&&document.visibilityState==='visible')location.reload();},30000);
+// "Show all projects" on an empty, filtered tab.
+for(const a of document.querySelectorAll('[data-reset]'))a.addEventListener('click',e=>{e.preventDefault();document.cookie='project=;path=/;max-age=0;samesite=strict';location.reload();});

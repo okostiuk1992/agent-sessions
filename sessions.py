@@ -970,6 +970,10 @@ LISTS = {
 }
 
 
+EMPTY_FILTERED = {"active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+                  "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
+
+
 def index_page(group, project=""):
     everything = snapshot()
     latest = {}  # project -> its newest chat activity
@@ -1009,6 +1013,10 @@ def index_page(group, project=""):
     else:
         label, pick, projects_of, empty = LISTS[group]
         groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"
+    # Nothing here under a project filter: say so, with a way back to every project.
+    if project and (not groups or groups.startswith("<p class=muted>")) and not (group == "prs" and prs is None):
+        groups = (f"<p class=empty>No {EMPTY_FILTERED[group]} for {project_html(project, parent=False)}."
+                  f" <a href=# data-reset>Show all projects</a></p>")
     # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
     shown_projects = [n for i, n in enumerate(all_projects) if i < 5 or n == project]
     option = lambda name: f"<option value='{html.escape(name, quote=True)}'{' selected' if name == project else ''}>{html.escape(_labels[name])}</option>"
