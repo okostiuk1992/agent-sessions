@@ -96,7 +96,7 @@ def _iso(value):
 
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
 def parse_claude(path):
-    s = {"tool": "claude", "id": os.path.basename(path)[:-6], "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": set(),
+    s = {"tool": "claude", "id": os.path.basename(path)[:-6], "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": {},
          "updated": _iso(os.path.getmtime(path))}
     for line in open(path, encoding="utf-8", errors="replace"):
         s["prs"].update(PR_URL.findall(line))
@@ -117,7 +117,7 @@ def parse_claude(path):
                 s["pending"][block.get("id")] = block.get("name", "")
                 path = (block.get("input") or {}).get("file_path") or (block.get("input") or {}).get("notebook_path")
                 if block.get("name") in EDIT_TOOLS and isinstance(path, str):
-                    s["edited"].add(path)
+                    s["edited"][path] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
             elif block.get("type") == "tool_result":
                 s["done"].add(block.get("tool_use_id"))
         if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
@@ -133,7 +133,7 @@ def parse_claude(path):
 
 # --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl -------------------
 def parse_codex(path):
-    s = {"tool": "codex", "id": "", "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": set(),
+    s = {"tool": "codex", "id": "", "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": {},
          "updated": _iso(os.path.getmtime(path))}
     for line in open(path, encoding="utf-8", errors="replace"):
         s["prs"].update(PR_URL.findall(line))
@@ -142,12 +142,14 @@ def parse_codex(path):
         except ValueError:
             continue
         p = d.get("payload") or {}
-        if d.get("type") in ("response_item", "event_msg") and d.get("timestamp"):
+        # Only the conversation counts as activity: the app logs other events when it merely opens a thread.
+        if d.get("type") == "response_item" and d.get("timestamp"):
             s["last"] = max(s.get("last", ""), d["timestamp"])
         if d.get("type") == "session_meta":
             if p.get("parent_thread_id"):
                 return None  # a sub-agent thread, not a chat of yours
             s["id"], s["cwd"] = p.get("id", ""), p.get("cwd", "")
+            s["branch"] = (p.get("git") or {}).get("branch") or ""
         elif d.get("type") == "turn_context":
             s["cwd"] = p.get("cwd") or s["cwd"]
             if p.get("model") and p["model"] not in s["models"]:
@@ -158,7 +160,9 @@ def parse_codex(path):
             s["pending"][p.get("call_id")] = p.get("name", "")
             code = p.get("input") or p.get("arguments") or ""
             if "File: " in code:
-                s["edited"].update(f for f in PATCH_FILE.findall(code) if "${" not in f)
+                for f in PATCH_FILE.findall(code):
+                    if "${" not in f:
+                        s["edited"][f] = (_epoch(d.get("timestamp")) or 0, s.get("branch", ""), s["cwd"])
         elif d.get("type") == "response_item" and p.get("type") in ("function_call_output", "custom_tool_call_output"):
             s["done"].add(p.get("call_id"))
         elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
@@ -192,7 +196,7 @@ def antigravity_sessions():
             stamp = datetime.fromisoformat(str(updated)).timestamp()
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
-                          "pending": [], "turn_open": False, "prs": set(), "edited": set()}
+                          "pending": [], "turn_open": False, "prs": set(), "edited": {}}
     return list(found.values())
 
 
@@ -249,10 +253,17 @@ def all_sessions(include_archived=False):
     for s in sessions:
         s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
         s["active"] = now - s["ts"] <= ACTIVE
-        s["work"] = unpushed_work(s)
+        s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
         record = records.get(s["id"]) if s["tool"] == "claude" else None
         s["waiting"] = waiting_reason(s, now, record)
         s["review"] = "" if s["waiting"] else review_note(record)
+    claimed = {}
+    for s in sessions:
+        for w in s["work"]:
+            claimed.setdefault(w["root"], set()).update(w["dirty"] + w["unpushed"])
+    for s in sessions:
+        if s["tool"] == "agy":
+            s["work"] = antigravity_work(s, claimed)
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
 
 
@@ -334,22 +345,53 @@ def repo_state(cwd):
     return state
 
 
+EDIT_SLACK = 120  # seconds between an agent's edit call and the write landing on disk
+
+
 def unpushed_work(s):
-    """Per repository, the files this chat edited that are uncommitted or
-    committed but not pushed. Each file is checked in its own repository."""
+    """Per repository, the files this chat edited that are still uncommitted
+    or committed but not pushed. A file only counts while it is still this
+    chat's work: not changed on disk since the chat's last edit, and, for
+    commits, the chat was on the branch they are on."""
     repos = {}
-    for path in s["edited"]:
+    for path, (edited_at, branch, edit_cwd) in s["edited"].items():
         full = os.path.normpath(path if os.path.isabs(path) else os.path.join(s["cwd"] or HOME, path))
         state = repo_state(os.path.dirname(full))
         if not state or not full.startswith(state["root"] + os.sep):
             continue
         relative = os.path.relpath(full, state["root"])
         entry = repos.setdefault(state["root"], {"root": state["root"], "branch": state["branch"], "dirty": [], "unpushed": []})
-        if relative in state["dirty"]:
+        if relative in state["dirty"] and _unchanged_since(full, edited_at):
             entry["dirty"].append(relative)
-        if relative in state["unpushed"]:
+        # The recorded branch is the chat folder's, so it only tells us something about this repository's own files.
+        edit_repo = repo_state(edit_cwd) if edit_cwd else None
+        same_repo = edit_repo and edit_repo["root"] == state["root"]
+        known = branch not in ("", "HEAD")  # HEAD: Claude could not tell the branch
+        if relative in state["unpushed"] and (not same_repo or not known or branch == state["branch"]):
             entry["unpushed"].append(relative)
     return [r for r in repos.values() if r["dirty"] or r["unpushed"]]
+
+
+def _unchanged_since(full, edited_at):
+    try:
+        return os.path.getmtime(full) <= edited_at + EDIT_SLACK
+    except OSError:
+        return True  # a deleted file: nothing newer to blame
+
+
+def antigravity_work(s, claimed):
+    """Antigravity's edits cannot be read, so an Antigravity chat takes the
+    uncommitted and unpushed files in its project that no other chat claims,
+    as long as they changed before the chat's last activity."""
+    state = repo_state(s["cwd"]) if s["cwd"] else None
+    if not state:
+        return []
+    taken = claimed.get(state["root"], set())
+    dirty = sorted(f for f in state["dirty"] if f not in taken and _unchanged_since(os.path.join(state["root"], f), s["ts"]))
+    unpushed = sorted(f for f in state["unpushed"] if f not in taken)
+    if not dirty and not unpushed:
+        return []
+    return [{"root": state["root"], "branch": state["branch"], "dirty": dirty, "unpushed": unpushed}]
 
 
 # --- Pull requests --------------------------------------------------------
