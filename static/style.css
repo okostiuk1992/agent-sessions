@@ -26,3 +26,4 @@ details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summar
 button{background:var(--accent);color:#fff;border:0;border-radius:8px;padding:6px 12px;font:inherit;cursor:pointer}button:hover{filter:brightness(1.1)}
 .msg{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin:10px 0;white-space:pre-wrap;word-break:break-word}
 .msg.user{border-color:#3a3463}.role{font-size:12px;color:var(--muted);margin-bottom:4px}code{background:var(--panel);padding:2px 6px;border-radius:6px}
+.title .question{white-space:pre-wrap;overflow:hidden;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;margin:4px 0 2px;padding:4px 0 4px 10px;border-left:2px solid #f5b041;font-size:13px;color:#d4d5db}

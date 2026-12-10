@@ -151,16 +151,43 @@ def pb(number, payload):
 
 class AntigravitySummary(unittest.TestCase):
     def step(self, policy):
-        return pb(8, pb(1, b"\x08\x84\x01" + pb(5, b"\x18\x02" + pb(34, pb(4, policy) + pb(5, b"why")))) + b"\x10\x9e\x02")
+        arg = lambda k, v: pb(1, pb(1, k) + pb(2, v))
+        step = (b"\x08\x84\x01" + pb(5, b"\x18\x02" + pb(4, pb(1, b"call_1") + pb(2, b"run_command"))
+                                    + pb(34, pb(4, policy) + pb(5, b"It stops a running dev server.")))
+                + pb(140, arg(b"CommandLine", b"make test") + arg(b"toolSummary", b"Run tests")))
+        return pb(8, pb(1, step) + b"\x10\x9e\x02")
 
     def test_step_waiting_for_approval(self):
-        self.assertTrue(m.awaits_approval(pb(1, b"x") + b"\x10\x9f\x02" + self.step(b"ask")))
+        self.assertEqual(m.approval_request(pb(1, b"x") + b"\x10\x9f\x02" + self.step(b"ask")),
+                         "run_command make test\nIt stops a running dev server.")
 
     def test_no_pending_step_or_other_policy(self):
-        self.assertFalse(m.awaits_approval(pb(1, b"x") + b"\x10\x9f\x02"))
-        self.assertFalse(m.awaits_approval(self.step(b"auto")))
-        self.assertFalse(m.awaits_approval(None))
-        self.assertFalse(m.awaits_approval(b"\x0a\x05ab"))  # cut short
+        self.assertEqual(m.approval_request(pb(1, b"x") + b"\x10\x9f\x02"), "")
+        self.assertEqual(m.approval_request(self.step(b"auto")), "")
+        self.assertEqual(m.approval_request(None), "")
+        self.assertEqual(m.approval_request(b"\x0a\x05ab"), "")  # cut short
+
+
+class Questions(unittest.TestCase):
+    ASK = {"questions": [{"question": "Which repo?", "header": "Repo", "multiSelect": False,
+                          "options": [{"label": "api", "description": "Python"}, {"label": "web"}]}]}
+
+    def test_question_tool_text(self):
+        self.assertEqual(m.question_text(self.ASK), "Which repo?\n  • api: Python\n  • web")
+        self.assertEqual(m.question_text(json.dumps(self.ASK)), m.question_text(self.ASK))  # Codex passes JSON text
+        self.assertTrue(m.question_text({"plan": "1. Do it"}).endswith("1. Do it"))
+
+    def test_unanswered_question_until_answered(self):
+        lines = [claude("user", "Go"), claude("assistant", [tool_use("AskUserQuestion", **self.ASK)], "tool_use")]
+        self.assertTrue(m.parse_claude(transcript(lines))["question"].startswith("Which repo?"))
+        self.assertEqual(m.parse_claude(transcript(lines + [claude("user", tool_result())]))["question"], "")
+
+    def test_last_paragraph_when_no_question_tool(self):
+        s = {"waiting": "Asked you a question", "question": "",
+             "messages": [("assistant", "Found two bugs.\n\nFix both now, or only the first?", "")]}
+        self.assertEqual(m.waiting_question(s), "Fix both now, or only the first?")
+        self.assertEqual(m.waiting_question({**s, "waiting": "Fix both now, or only the first?"}), "")  # same as the reason
+        self.assertEqual(m.waiting_question({**s, "waiting": ""}), "")
 
 
 class Archive(unittest.TestCase):

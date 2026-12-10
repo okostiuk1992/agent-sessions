@@ -86,7 +86,32 @@ def _unfinished(s):
     """Names of tool calls that never got a result. Results can be written
     before their calls, so match them as sets rather than in order."""
     done = s.pop("done")
+    # The latest question still unanswered, as text.
+    s["question"] = next((text for call, text in reversed(s.pop("asked").items()) if call not in done), "")
     return [name for call, name in s["pending"].items() if call not in done and name not in AGENT_TOOLS]
+
+
+def question_text(args):
+    """Readable text of a question tool's input: each question with its
+    choices, or the plan waiting for approval."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return args
+    if not isinstance(args, dict):
+        return ""
+    if args.get("plan"):
+        return "Approve this plan?\n" + args["plan"]
+    lines = []
+    for q in args.get("questions") or []:
+        lines.append(q.get("question", ""))
+        lines += [f"  • {o.get('label', '')}" + (f": {o['description']}" if o.get("description") else "") for o in q.get("options") or []]
+    return "\n".join(lines)
+
+
+def _last_paragraph(text):
+    return next((p.strip() for p in reversed(text.split("\n\n")) if p.strip()), "")
 
 
 def _epoch(stamp):
@@ -104,7 +129,7 @@ def _iso(value):
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
 def _new_session(tool, path, sid=""):
     return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
-            "prs": set(), "edited": {}, "updated": _iso(os.path.getmtime(path))}
+            "prs": set(), "edited": {}, "asked": {}, "updated": _iso(os.path.getmtime(path))}
 
 
 def parse_claude(path):
@@ -126,6 +151,8 @@ def parse_claude(path):
                 continue
             if block.get("type") == "tool_use":
                 s["pending"][block.get("id")] = block.get("name", "")
+                if block.get("name") in QUESTION_TOOLS:
+                    s["asked"][block.get("id")] = question_text(block.get("input"))
                 path = (block.get("input") or {}).get("file_path") or (block.get("input") or {}).get("notebook_path")
                 if block.get("name", "").endswith("wrap_up"):
                     # The desktop app's end-of-turn box; its "ask" is a question waiting for your answer.
@@ -176,6 +203,8 @@ def parse_codex(path):
             s["turn_open"] = p["type"] == "task_started"
         elif d.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
             s["pending"][p.get("call_id")] = p.get("name", "")
+            if p.get("name") in QUESTION_TOOLS:
+                s["asked"][p.get("call_id")] = question_text(p.get("arguments") or p.get("input"))
             code = p.get("input") or p.get("arguments") or ""
             if "File: " in code:
                 for f in PATCH_FILE.findall(code):
@@ -223,17 +252,34 @@ def _pb(data):
     return fields
 
 
-def awaits_approval(raw):
-    """Whether an Antigravity summary holds a step waiting for the user to
-    allow it: a pending step (field 8) whose policy (5.34.4) is "ask". A
-    running chat sits like that, unchanged, until you answer."""
-    values = [raw.encode() if isinstance(raw, str) else raw or b""]
+def _pb_values(data, *path):
+    """The messages or strings at a path of nested fields."""
+    values = [data]
+    for number in path:
+        values = [v for d in values for n, v in _pb(d) if n == number and isinstance(v, bytes)]
+    return values
+
+
+def _pb_text(data, *path):
+    return next((v.decode("utf-8", "replace") for v in _pb_values(data, *path)), "")
+
+
+def approval_request(raw):
+    """What an Antigravity chat waits for you to allow, as text, or "". Its
+    summary keeps the pending step at field 8.1: policy 5.34.4 "ask" means it
+    needs you, 5.34.5 says why, 5.4.2 names the tool and 140.1 holds its
+    arguments. A running chat sits like that, unchanged, until you answer."""
+    data = raw.encode() if isinstance(raw, str) else raw or b""
     try:
-        for number in (8, 1, 5, 34, 4):
-            values = [v for d in values for n, v in _pb(d) if n == number and isinstance(v, bytes)]
+        for step in _pb_values(data, 8, 1):
+            if _pb_text(step, 5, 34, 4) != "ask":
+                continue
+            args = {_pb_text(kv, 1): _pb_text(kv, 2) for kv in _pb_values(step, 140, 1)}
+            tool = " ".join(filter(None, [_pb_text(step, 5, 4, 2), args.get("CommandLine")]))
+            return "\n".join(filter(None, [tool, _pb_text(step, 5, 34, 5)])) or "A step needs your approval"
     except (IndexError, ValueError):
-        return False
-    return b"ask" in values
+        pass
+    return ""
 
 
 def antigravity_sessions():
@@ -260,7 +306,8 @@ def antigravity_sessions():
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
                           "pending": [], "turn_open": status == "CASCADE_RUN_STATUS_RUNNING", "prs": set(), "edited": {},
-                          "ask": "Waiting for your approval" if awaits_approval(raw) else ""}
+                          "question": approval_request(raw)}
+            found[cid]["ask"] = "Waiting for your approval" if found[cid]["question"] else ""
     return list(found.values())
 
 
@@ -338,6 +385,7 @@ def all_sessions():
         s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
         record = records.get(s["id"]) if s["tool"] == "claude" else None
         s["waiting"] = waiting_reason(s, now, record)
+        s["question"] = waiting_question(s)
         # Stalled: the turn never ended, yet nothing was written for STALE seconds (the app quit or crashed).
         s["stalled"] = s["turn_open"] and not s["active"] and not s["waiting"]
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
@@ -387,6 +435,17 @@ def review_note(record):
 
 
 IDLE = 60  # seconds without activity before a finished turn counts as finished
+
+
+def waiting_question(s):
+    """What a waiting chat wants answered: the question tool's text or the
+    step to approve, else the end of the agent's last message."""
+    if not s["waiting"] or s["question"]:
+        return s["question"] if s["waiting"] else ""
+    if not s["messages"] or s["messages"][-1][0] != "assistant":
+        return ""
+    last = _last_paragraph(s["messages"][-1][1])
+    return "" if last == s["waiting"] else last
 
 
 def finished_with_edits(s, now):
@@ -737,6 +796,8 @@ def _rows(sessions, in_project=False, group=""):
             wait += "<span class=stall title='The turn never finished and nothing has been written for 10 minutes'>Stalled</span>"
         if s["review"] and group != "review":
             wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
+        question = (f"<div class=question title='{html.escape(s['question'], quote=True)}'>{html.escape(s['question'])}</div>"
+                    if s["waiting"] and s["question"] else "")
         labels = "".join(_work_badge(w) for w in s["work"])
         if s["overlap"]:
             files = {f for o in s["overlap"].values() for f in o["files"]}
@@ -748,7 +809,7 @@ def _rows(sessions, in_project=False, group=""):
         rows.append(
             f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['title'] or '(no prompt)')}</a>"
-            f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{labels}</td>"
+            f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{question}{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
             f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
