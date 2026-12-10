@@ -891,35 +891,23 @@ def _group(title, sessions, key, projects_of=None, heading=True):
 PR_REVIEW = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "REVIEW_REQUIRED": "review required"}
 
 
-@functools.cache
-def _remotes(project):
-    """A project's git remote URLs, lowercased, or "" when it has none."""
-    folder = os.path.expanduser(project)
-    return (_git(folder, "remote", "-v") or "").lower() if os.path.isdir(folder) else ""
-
-
 def _pr_table(prs):
     if prs is None:
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
     if not prs:
         return "<p class=muted>None of your chats from the last 24 hours has an open pull request of yours.</p>"
-    groups = {}  # project -> its rows, newest pull request first
+    groups = {}  # "owner/repo" -> its rows, newest pull request first
     for pr, chats in prs:
         links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['prompt'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["prompt"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
-        # The local project of the chats behind it.
-        local = list(dict.fromkeys(project_of(c) for c in chats))
-        # A chat may only mention the pull request: prefer projects whose git remote is its repository.
-        local = [p for p in local if pr["repo"].lower() in _remotes(p)] or local
         state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
         state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
         row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
-               f"<div class=muted>{state}{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
+               f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
                f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
-        for p in local:
-            groups.setdefault(p, []).append(row)
+        groups.setdefault(pr["repo"], []).append(row)
     head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead>"
     return "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
                    for p, rows in groups.items())
