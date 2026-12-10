@@ -671,17 +671,20 @@ def index_page(group):
     everything = all_sessions(include_archived=True)
     sessions = [s for s in everything if not s["archived"]]
     archived = [s for s in everything if s["archived"]]
-    if group not in HARNESSES and group not in ("review", "prs", "archived"):
+    if group not in HARNESSES and group not in ("review", "work", "prs", "archived"):
         group = "all"
-    tabs = [("all", "All", len(sessions))] + [(k, v, sum(s["tool"] == k for s in sessions)) for k, v in HARNESSES.items()]
     reviews = [s for s in sessions if s["review"]]
+    unpushed = [s for s in sessions if s["work"]]
+    tabs = [("all", "Active", sum(bool(s["active"] or s["waiting"]) for s in sessions))]
+    tabs += [(k, v, sum(s["tool"] == k for s in sessions)) for k, v in HARNESSES.items()]
     tabs.append(("review", "Ready for review", len(reviews)))
+    tabs.append(("work", "Not pushed", len(unpushed)))
     tabs.append(("prs", "Pull requests", "…" if _open_prs is None else len(_open_prs)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
-    groups = "" if group in ("review", "prs", "archived") else (
+    groups = "" if group in ("review", "work", "prs", "archived") else (
         ("" if group == "all" else _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)]))
         + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
     if group == "review":
@@ -691,13 +694,14 @@ def index_page(group):
         groups = _group("Archived on this page", archived, "archived")
     elif group == "prs":
         groups = _pr_table()
+    elif group == "work":
+        groups = (_group("Not pushed", unpushed, "work", projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])))
+                  or "<p class=muted>No chat has uncommitted or unpushed work.</p>")
     elif group == "all":
         groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
-        groups += _group("Not pushed", [s for s in sessions if s["work"]], "work",
-                         projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])))
     else:
         groups += _group(HARNESSES[group], shown, group)
-    groups = groups or ("<p class=muted>Nothing waiting, active or unpushed. Every chat from the last 24 hours is under its harness tab.</p>"
+    groups = groups or ("<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under its harness tab.</p>"
                         if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
     body = f"""<h1>Agent sessions <span class=muted>last 24 hours</span></h1>
 <nav class=tabs>{nav}</nav>
