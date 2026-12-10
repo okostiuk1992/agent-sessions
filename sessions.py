@@ -595,7 +595,7 @@ def _work_badge(w):
     return f"<span class=work title='{html.escape(files, quote=True)}'>{html.escape(where)}: {', '.join(parts)}</span>"
 
 
-def _rows(sessions, in_project=False, group=""):
+def _rows(sessions, in_project=False, group="", project=None):
     """Table rows. Under a project heading the folder is not repeated, and a
     group's own state (such as Ready for review) is not repeated on each row."""
     rows = []
@@ -610,7 +610,7 @@ def _rows(sessions, in_project=False, group=""):
         labels = "".join(_work_badge(w) for w in s["work"])
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
-            f"<tr data-search='{search}'>"
+            f"<tr data-search='{search}' data-project='{html.escape(project or project_of(s), quote=True)}'>"
             f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['title'] or '(no prompt)')}</a>"
             f"<div class=muted>{wait}{'' if in_project else html.escape(project)}</div>{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
@@ -649,7 +649,7 @@ def _group(title, sessions, key, projects_of=None):
                 projects.setdefault(name, []).append(s)
         body = "".join(f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
                        f"<summary><h3>{html.escape(name)} <span class=muted>{len(items)}</span></h3></summary>"
-                       f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table></details>" for name, items in projects.items())
+                       f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key, name)}</tbody></table></details>" for name, items in projects.items())
     else:
         body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
     return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
@@ -660,24 +660,16 @@ def _pr_table():
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
     if not _open_prs:
         return "<p class=muted>None of your chats from the last 24 hours has an open pull request of yours.</p>"
-    by_repo = {}
-    for pr, chats in _open_prs:
-        by_repo.setdefault(pr["repo"], []).append((pr, chats))
-    return "".join(_pr_group(repo, items) for repo, items in by_repo.items())
-
-
-def _pr_group(repo, items):
     rows = []
-    for pr, chats in items:
+    for pr, chats in _open_prs:
         links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
                         f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['title'] or '(no prompt)')}</a></div>" for c in chats)
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["title"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
-        rows.append(f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
-                    f"<div class=muted>#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
+        rows.append(f"<tr data-search='{search}' data-project='{html.escape(pr['repo'], quote=True)}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
+                    f"<div class=muted>{html.escape(pr['repo'])}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
                     f"<td>{links}</td><td class=muted>{pr['updated'][:10]}<br>{pr['updated'][11:16]}</td></tr>")
-    return (f"<details data-key='pr:{html.escape(repo)}' open><summary><h2>{html.escape(repo)} <span class=muted>{len(items)}</span></h2></summary>"
-            f"<table class=prs><thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead><tbody>{''.join(rows)}</tbody></table></details>")
+    return f"<table class=prs><thead><tr><th>Pull request</th><th>Chats</th><th>Updated</th></tr></thead><tbody>{''.join(rows)}</tbody></table>"
 
 
 def index_page(group):
@@ -724,13 +716,19 @@ def index_page(group):
                         if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
     body = f"""<h1>Agent sessions <span class=muted>last 24 hours</span></h1>
 <nav class=tabs>{nav}</nav>
-<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus></div>
+<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus><select id=proj><option value="">All projects</option></select></div>
 {groups}
 <script>
 const q=document.getElementById('q');
-q.addEventListener('input',()=>{{const t=q.value.toLowerCase();for(const s of document.querySelectorAll('details')){{let n=0;
-for(const r of s.querySelectorAll('tbody tr')){{r.hidden=!r.dataset.search.includes(t);n+=!r.hidden;}}s.hidden=n===0;if(t)s.open=true;}}
-}});
+const proj=document.getElementById('proj'),PKEY='project:'+location.search;
+// The dropdown lists the projects on this tab; the choice survives the auto-refresh.
+for(const name of [...new Set([...document.querySelectorAll('tr[data-project]')].map(r=>r.dataset.project))].sort())proj.add(new Option(name,name));
+proj.value=sessionStorage.getItem(PKEY)||'';if(proj.selectedIndex<0)proj.value='';
+function filter(){{const t=q.value.toLowerCase(),p=proj.value;sessionStorage.setItem(PKEY,p);
+for(const r of document.querySelectorAll('tr[data-search]'))r.hidden=!(r.dataset.search.includes(t)&&(!p||r.dataset.project===p));
+for(const d of document.querySelectorAll('details'))d.hidden=!d.querySelector('tr[data-search]:not([hidden])');
+if(t||p)for(const d of document.querySelectorAll('details:not([hidden])'))d.open=true;}}
+q.addEventListener('input',filter);proj.addEventListener('change',filter);filter();
 // Remember which groups you opened or closed, and refresh every 30 s while you are not searching.
 const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{{}}');
 for(const d of document.querySelectorAll('details')){{if(d.dataset.key in saved)d.open=saved[d.dataset.key];
