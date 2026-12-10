@@ -191,6 +191,50 @@ def parse_codex(path):
 
 
 # --- Antigravity: summaries only (full transcripts are protobuf) -------------
+def _pb(data):
+    """A protobuf message's top-level fields: (number, int or bytes) pairs."""
+    fields, i = [], 0
+
+    def varint():
+        nonlocal i
+        n = shift = 0
+        while True:
+            c = data[i]
+            i += 1
+            n |= (c & 0x7F) << shift
+            shift += 7
+            if c < 0x80:
+                return n
+
+    while i < len(data):
+        key = varint()
+        wire = key & 7
+        if wire == 0:
+            fields.append((key >> 3, varint()))
+        elif wire == 2:
+            size = varint()
+            fields.append((key >> 3, data[i:i + size]))
+            i += size
+        elif wire in (1, 5):
+            i += 8 if wire == 1 else 4
+        else:
+            raise ValueError("unsupported wire type")
+    return fields
+
+
+def awaits_approval(raw):
+    """Whether an Antigravity summary holds a step waiting for the user to
+    allow it: a pending step (field 8) whose policy (5.34.4) is "ask". A
+    running chat sits like that, unchanged, until you answer."""
+    values = [raw.encode() if isinstance(raw, str) else raw or b""]
+    try:
+        for number in (8, 1, 5, 34, 4):
+            values = [v for d in values for n, v in _pb(d) if n == number and isinstance(v, bytes)]
+    except (IndexError, ValueError):
+        return False
+    return b"ask" in values
+
+
 def antigravity_sessions():
     found = {}
     for app in ("antigravity-cli", "antigravity"):
@@ -202,9 +246,10 @@ def antigravity_sessions():
                 if os.path.exists(db + suffix):
                     shutil.copy(db + suffix, os.path.join(tmp, "s.db" + suffix))
             con = sqlite3.connect(os.path.join(tmp, "s.db"))
-            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status FROM conversation_summaries WHERE nesting_depth=0").fetchall()
+            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status,raw_summary"
+                               " FROM conversation_summaries WHERE nesting_depth=0").fetchall()
             con.close()
-        for cid, title, preview, workspaces, updated, steps, status in rows:
+        for cid, title, preview, workspaces, updated, steps, status, raw in rows:
             try:
                 uris = json.loads(workspaces or "[]")
             except ValueError:
@@ -213,7 +258,8 @@ def antigravity_sessions():
             stamp = datetime.fromisoformat(str(updated)).timestamp()
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
-                          "pending": [], "turn_open": status == "CASCADE_RUN_STATUS_RUNNING", "prs": set(), "edited": {}}
+                          "pending": [], "turn_open": status == "CASCADE_RUN_STATUS_RUNNING", "prs": set(), "edited": {},
+                          "ask": "Waiting for your approval" if awaits_approval(raw) else ""}
     return list(found.values())
 
 

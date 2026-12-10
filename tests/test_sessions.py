@@ -116,6 +116,33 @@ class Checks(unittest.TestCase):
         self.assertEqual(m._checks([]), "")
 
 
+def varint(n):
+    out = b""
+    while n >= 0x80:
+        out += bytes([n & 0x7F | 0x80])
+        n >>= 7
+    return out + bytes([n])
+
+
+def pb(number, payload):
+    """One length-delimited protobuf field."""
+    return varint(number << 3 | 2) + varint(len(payload)) + payload
+
+
+class AntigravitySummary(unittest.TestCase):
+    def step(self, policy):
+        return pb(8, pb(1, b"\x08\x84\x01" + pb(5, b"\x18\x02" + pb(34, pb(4, policy) + pb(5, b"why")))) + b"\x10\x9e\x02")
+
+    def test_step_waiting_for_approval(self):
+        self.assertTrue(m.awaits_approval(pb(1, b"x") + b"\x10\x9f\x02" + self.step(b"ask")))
+
+    def test_no_pending_step_or_other_policy(self):
+        self.assertFalse(m.awaits_approval(pb(1, b"x") + b"\x10\x9f\x02"))
+        self.assertFalse(m.awaits_approval(self.step(b"auto")))
+        self.assertFalse(m.awaits_approval(None))
+        self.assertFalse(m.awaits_approval(b"\x0a\x05ab"))  # cut short
+
+
 class Notices(unittest.TestCase):
     def test_pull_request_alerts(self):
         pr = {"repo": "o/r", "number": 7, "title": "Fix", "checks": "failing", "review": "CHANGES_REQUESTED"}
