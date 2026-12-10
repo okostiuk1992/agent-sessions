@@ -700,6 +700,21 @@ def projects_of_chat(s):
     return {project_of(s), *(main_repo(w["root"]) for w in s["work"])}
 
 
+def by_project(s):
+    return [project_of(s)]
+
+
+# Tabs that list the chats one test picks: label, the test, project headings (or a flat list), text when empty.
+LISTS = {
+    "all": ("All", lambda s: True, None, "No chats in the last 24 hours."),
+    "waiting": ("Waiting", lambda s: s["waiting"], by_project, "No chat is waiting for you."),
+    "review": ("Ready for review", lambda s: s["review"], by_project,
+               "No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at."),
+    "work": ("Not pushed", lambda s: s["work"], lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])),
+             "No chat has uncommitted or unpushed work."),
+}
+
+
 def index_page(group, project=""):
     everything = snapshot()
     latest = {}  # project -> its newest chat activity
@@ -715,46 +730,27 @@ def index_page(group, project=""):
     archived = [s for s in everything if s["archived"]]
     prs = _open_prs if _open_prs is None or not project else \
         [(pr, chats) for pr, chats in _open_prs if any(project in projects_of_chat(c) for c in chats)]
-    if group not in HARNESSES and group not in ("waiting", "review", "work", "prs", "archived"):
-        group = "all"
-    reviews = [s for s in sessions if s["review"]]
-    unpushed = [s for s in sessions if s["work"]]
-    tabs = [("all", "Active", sum(bool(s["active"] or s["waiting"]) for s in sessions))]
-    tabs += [(k, v, sum(s["tool"] == k for s in sessions)) for k, v in HARNESSES.items()]
-    waiting = [s for s in sessions if s["waiting"]]
-    tabs.append(("waiting", "Waiting", len(waiting)))
-    tabs.append(("review", "Ready for review", len(reviews)))
-    tabs.append(("work", "Not pushed", len(unpushed)))
+    if group not in ("active", "prs", "archived", *LISTS):
+        group = "active"
+    tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"]) for s in sessions))]
+    tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     # Waiting and Ready for review stand out with a coloured badge while they hold chats.
     count = lambda k, n: f"<span class='badge b-{k}'>{n}</span>" if k in ("waiting", "review") and n else f"<span class=muted>{n}</span>"
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} {count(k, n)}</a>" for k, label, n in tabs)
-    shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
-    groups = "" if group in ("waiting", "review", "work", "prs", "archived", *HARNESSES) else (
-        ("" if group == "all" else _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)]))
-        + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
-    if group == "review":
-        groups = (_group("Ready for review", reviews, "review", projects_of=lambda s: [project_of(s)], heading=False)
-                  or "<p class=muted>No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at.</p>")
-    elif group == "archived":
-        groups = _group("Archived", archived, "archived", heading=False)
+    if group == "active":
+        groups = (_group("Waiting for you", [s for s in sessions if s["waiting"]], "waiting")
+                  + _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=by_project)
+                  or "<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under All.</p>")
     elif group == "prs":
         groups = _pr_table(prs)
-    elif group == "waiting":
-        groups = (_group("Waiting for you", waiting, "waiting", projects_of=lambda s: [project_of(s)], heading=False)
-                  or "<p class=muted>No chat is waiting for you.</p>")
-    elif group == "work":
-        groups = (_group("Not pushed", unpushed, "work", projects_of=lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])), heading=False)
-                  or "<p class=muted>No chat has uncommitted or unpushed work.</p>")
-    elif group == "all":
-        groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=lambda s: [project_of(s)])
+    elif group == "archived":
+        groups = _group("Archived", archived, "archived", heading=False)
     else:
-        # The tab already names the harness: a plain list, no heading.
-        groups += f"<table>{TABLE_HEAD}<tbody>{_rows(shown)}</tbody></table>" if shown else ""
-    groups = groups or ("<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under its harness tab.</p>"
-                        if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
+        label, pick, projects_of, empty = LISTS[group]
+        groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"
     # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
     shown_projects = [n for i, n in enumerate(all_projects) if i < 5 or n == project]
     option = lambda name, extra="": f"<option{' selected' if name == project else ''}{extra}>{html.escape(name)}</option>"
@@ -819,7 +815,7 @@ class Handler(BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/":
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
-            return self._send(200, index_page(qs.get("g", "all"), unquote(cookies.get("project", ""))))
+            return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
         if url.path == "/s":
             s = find(qs.get("tool"), qs.get("id"))
             return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))

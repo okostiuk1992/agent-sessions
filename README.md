@@ -1,7 +1,7 @@
 # Agent sessions
 
 One local page for your Claude Code, Codex and Antigravity chats from the last 24 hours:
-grouped by harness, a **Waiting for you** group with macOS notifications, open pull requests
+an **All** tab (search by prompt, project, harness or model), a **Waiting for you** group with macOS notifications, open pull requests
 by project, and **Open** buttons that resume a chat in its own app (or Terminal).
 
 ```sh
