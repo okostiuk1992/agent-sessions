@@ -470,10 +470,10 @@ def _rows(sessions):
     return "".join(rows)
 
 
-def _group(title, sessions, key, collapsed=False):
+def _group(title, sessions, key):
     if not sessions:
         return ""
-    return (f"<details data-key={key}{'' if collapsed else ' open'}><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>"
+    return (f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>"
             f"<table><thead><tr><th>Prompt</th><th>Harness · model</th><th>Last active</th><th></th></tr></thead>"
             f"<tbody>{_rows(sessions)}</tbody></table></details>")
 
@@ -517,10 +517,10 @@ def index_page(group):
     elif group == "all":
         groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active")
         groups += _group("Not pushed", [s for s in sessions if s["work"]], "work")
-        groups += "".join(_group(label, [s for s in sessions if s["tool"] == k], k, collapsed=True) for k, label in HARNESSES.items())
     else:
         groups += _group(HARNESSES[group], shown, group)
-    groups = groups or "<p class=muted>No chats in the last 24 hours.</p>"
+    groups = groups or ("<p class=muted>Nothing waiting, active or unpushed. Every chat from the last 24 hours is under its harness tab.</p>"
+                        if group == "all" else "<p class=muted>No chats in the last 24 hours.</p>")
     body = f"""<h1>Agent sessions <span class=muted>last 24 hours</span></h1>
 <nav class=tabs>{nav}</nav>
 <div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus></div>
