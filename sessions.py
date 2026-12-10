@@ -699,7 +699,7 @@ def index_page(group):
         tabs.append(("archived", "Archived", len(archived)))
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
-    groups = "" if group in ("waiting", "review", "work", "prs", "archived") else (
+    groups = "" if group in ("waiting", "review", "work", "prs", "archived", *HARNESSES) else (
         ("" if group == "all" else _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)]))
         + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
     if group == "review":
