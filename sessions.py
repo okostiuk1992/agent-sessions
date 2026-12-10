@@ -26,6 +26,9 @@ RECENT = 24 * 3600  # show chats with activity in the last day
 ACTIVE = 10 * 60  # a chat touched this recently counts as active now
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
 PR_TTL = 120  # seconds to keep a pull request's status before asking GitHub again
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$", re.M)
+GIT_TTL = 60  # seconds to keep a repository's git status
 HARNESSES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 HOME = os.path.expanduser("~")
 _cache = {}  # path -> (mtime, session)
@@ -85,7 +88,7 @@ def _iso(value):
 
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
 def parse_claude(path):
-    s = {"tool": "claude", "id": os.path.basename(path)[:-6], "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(),
+    s = {"tool": "claude", "id": os.path.basename(path)[:-6], "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": set(),
          "updated": _iso(os.path.getmtime(path))}
     for line in open(path, encoding="utf-8", errors="replace"):
         s["prs"].update(PR_URL.findall(line))
@@ -102,6 +105,9 @@ def parse_claude(path):
                 continue
             if block.get("type") == "tool_use":
                 s["pending"][block.get("id")] = block.get("name", "")
+                path = (block.get("input") or {}).get("file_path") or (block.get("input") or {}).get("notebook_path")
+                if block.get("name") in EDIT_TOOLS and isinstance(path, str):
+                    s["edited"].add(path)
             elif block.get("type") == "tool_result":
                 s["done"].add(block.get("tool_use_id"))
         if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
@@ -117,7 +123,7 @@ def parse_claude(path):
 
 # --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl -------------------
 def parse_codex(path):
-    s = {"tool": "codex", "id": "", "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(),
+    s = {"tool": "codex", "id": "", "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False, "prs": set(), "edited": set(),
          "updated": _iso(os.path.getmtime(path))}
     for line in open(path, encoding="utf-8", errors="replace"):
         s["prs"].update(PR_URL.findall(line))
@@ -136,6 +142,9 @@ def parse_codex(path):
             s["turn_open"] = p["type"] == "task_started"
         elif d.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
             s["pending"][p.get("call_id")] = p.get("name", "")
+            code = p.get("input") or p.get("arguments") or ""
+            if "File: " in code:
+                s["edited"].update(f for f in PATCH_FILE.findall(code) if "${" not in f)
         elif d.get("type") == "response_item" and p.get("type") in ("function_call_output", "custom_tool_call_output"):
             s["done"].add(p.get("call_id"))
         elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
@@ -169,7 +178,7 @@ def antigravity_sessions():
             stamp = datetime.fromisoformat(str(updated)).timestamp()
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
-                          "pending": [], "turn_open": False, "prs": set()}
+                          "pending": [], "turn_open": False, "prs": set(), "edited": set()}
     return list(found.values())
 
 
@@ -192,6 +201,7 @@ def all_sessions():
     for s in sessions:
         s.setdefault("title", next((t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t), ""))
         s["active"] = now - s["ts"] <= ACTIVE
+        s["work"] = unpushed_work(s)
         s["waiting"] = waiting_reason(s, now, records.get(s["id"]) if s["tool"] == "claude" else None)
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
 
@@ -229,6 +239,58 @@ def waiting_reason(s, now, record=None):
         if tail.endswith("?"):
             return "Asked you a question"
     return ""
+
+
+# --- Unpushed work --------------------------------------------------------
+_git_cache = {}  # cwd -> (fetched_at, state or None)
+
+
+def _git(cwd, *args):
+    result = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
+    return result.stdout if result.returncode == 0 else None
+
+
+def repo_state(cwd):
+    """For the git repository holding cwd: its root, the files with uncommitted
+    changes, and the files changed by commits that are not pushed."""
+    hit = _git_cache.get(cwd)
+    if hit and time.time() - hit[0] < GIT_TTL:
+        return hit[1]
+    state = None
+    root = _git(cwd, "rev-parse", "--show-toplevel") if os.path.isdir(cwd) else None
+    if root:
+        root = root.strip()
+        status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all") or ""
+        dirty = {entry[3:] for entry in status.split("\0") if len(entry) > 3}
+        # Unpushed: commits on this branch missing from its upstream, or from every remote branch when it has none.
+        upstream = _git(root, "rev-parse", "--abbrev-ref", "@{u}")
+        log = ["log", "@{u}..HEAD"] if upstream else ["log", "HEAD", "--not", "--remotes"]
+        commits = _git(root, *log, "--format=%H", "--name-only") or ""
+        lines = [line for line in commits.splitlines() if line]
+        hashes = [line for line in lines if re.fullmatch(r"[0-9a-f]{40}", line)]
+        unpushed = {line for line in lines if line not in hashes}
+        branch = (_git(root, "branch", "--show-current") or "").strip()
+        state = {"root": root, "dirty": dirty, "unpushed": unpushed, "commits": len(hashes), "branch": branch}
+    _git_cache[cwd] = (time.time(), state)
+    return state
+
+
+def unpushed_work(s):
+    """Per repository, the files this chat edited that are uncommitted or
+    committed but not pushed. Each file is checked in its own repository."""
+    repos = {}
+    for path in s["edited"]:
+        full = os.path.normpath(path if os.path.isabs(path) else os.path.join(s["cwd"] or HOME, path))
+        state = repo_state(os.path.dirname(full))
+        if not state or not full.startswith(state["root"] + os.sep):
+            continue
+        relative = os.path.relpath(full, state["root"])
+        entry = repos.setdefault(state["root"], {"root": state["root"], "branch": state["branch"], "dirty": [], "unpushed": []})
+        if relative in state["dirty"]:
+            entry["dirty"].append(relative)
+        if relative in state["unpushed"]:
+            entry["unpushed"].append(relative)
+    return [r for r in repos.values() if r["dirty"] or r["unpushed"]]
 
 
 # --- Pull requests --------------------------------------------------------
@@ -350,7 +412,8 @@ tr:hover td{background:var(--panel)}.title,.title div{overflow:hidden;text-overf
 table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:96px}table.prs td:nth-child(2) .title{margin:2px 0}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
-details[data-key=waiting]>summary h2{color:#f5b041}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
+details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
+.title .labels{white-space:normal;font-size:12px}.work{color:#e07ad8;margin-right:10px;display:inline-block}.work::before{content:"⇡ "}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
 .tab{padding:7px 12px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{border-color:var(--accent)}
 .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3fcf6e;margin-right:7px;box-shadow:0 0 6px #3fcf6e}
 .claude{color:#e8a87c}.codex{color:#8fd3a8}.agy{color:#86b6f6}
@@ -376,6 +439,18 @@ def open_form(s):
             f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button></form>")
 
 
+def _work_badge(w):
+    """A label for one repository's uncommitted and unpushed files, listing them on hover."""
+    parts = []
+    if w["dirty"]:
+        parts.append(f"{len(w['dirty'])} uncommitted")
+    if w["unpushed"]:
+        parts.append(f"{len(w['unpushed'])} not pushed")
+    files = "\n".join([*(f"uncommitted: {f}" for f in w["dirty"]), *(f"not pushed: {f}" for f in w["unpushed"])])
+    where = f"{os.path.basename(w['root'])}{' @ ' + w['branch'] if w['branch'] else ''}"
+    return f"<span class=work title='{html.escape(files, quote=True)}'>{html.escape(where)}: {', '.join(parts)}</span>"
+
+
 def _rows(sessions):
     rows = []
     for s in sessions:
@@ -384,10 +459,12 @@ def _rows(sessions):
         search = html.escape(" ".join([s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
         wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
+        labels = "".join(_work_badge(w) for w in s["work"])
+        labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
             f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['title'] or '(no prompt)')}</a>"
-            f"<div class=muted>{wait}{html.escape(project)}</div></td>"
+            f"<div class=muted>{wait}{html.escape(project)}</div>{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']) or '—')}</div></td>"
             f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
@@ -439,6 +516,7 @@ def index_page(group):
         groups = _pr_table()
     elif group == "all":
         groups += _group("Active now", [s for s in sessions if s["active"] and not s["waiting"]], "active")
+        groups += _group("Not pushed", [s for s in sessions if s["work"]], "work")
         groups += "".join(_group(label, [s for s in sessions if s["tool"] == k], k, collapsed=True) for k, label in HARNESSES.items())
     else:
         groups += _group(HARNESSES[group], shown, group)
