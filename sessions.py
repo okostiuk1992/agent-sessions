@@ -792,7 +792,7 @@ def _rows(sessions, in_project=False, group=""):
     rows = []
     for s in sessions:
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
-        when = s["updated"][:16].replace("T", " ")
+        when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
         search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
         first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
@@ -908,8 +908,8 @@ def _pr_table(prs):
         state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
         row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
                f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
-               f"<td>{links}</td><td class='muted times'><div><span>chat</span> {when[5:16].replace('T', ' ')}</div>"
-               f"<div><span>PR</span> {pr['updated'][5:16].replace('T', ' ')}</div></td></tr>")
+               f"<td>{links}</td><td class='muted times'><div><span>chat</span> {_local_time(when, '%m-%d %H:%M')}</div>"
+               f"<div><span>PR</span> {_local_time(pr['updated'], '%m-%d %H:%M')}</div></td></tr>")
         groups.setdefault(pr["repo"], []).append(row)
     head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Last chat · PR updated</th></tr></thead>"
     return "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
@@ -1067,9 +1067,10 @@ def markdown(text):
     return "".join(out)
 
 
-def _local_time(stamp):
+def _local_time(stamp, form="%b %-d, %H:%M"):
+    """An ISO timestamp in this Mac's time zone, or "" when there is none."""
     at = _epoch(stamp)
-    return datetime.fromtimestamp(at).strftime("%b %-d, %H:%M") if at else ""
+    return datetime.fromtimestamp(at).strftime(form) if at else ""
 
 
 def session_page(s, open_turns=3):
