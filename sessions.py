@@ -648,18 +648,23 @@ def index_page(group):
     everything = all_sessions(include_archived=True)
     sessions = [s for s in everything if not s["archived"]]
     archived = [s for s in everything if s["archived"]]
-    if group not in HARNESSES and group not in ("prs", "archived"):
+    if group not in HARNESSES and group not in ("review", "prs", "archived"):
         group = "all"
     tabs = [("all", "All", len(sessions))] + [(k, v, sum(s["tool"] == k for s in sessions)) for k, v in HARNESSES.items()]
+    reviews = [s for s in sessions if s["review"]]
+    tabs.append(("review", "Ready for review", len(reviews)))
     tabs.append(("prs", "Pull requests", "…" if _open_prs is None else len(_open_prs)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} <span class=muted>{n}</span></a>" for k, label, n in tabs)
     shown = sessions if group == "all" else [s for s in sessions if s["tool"] == group]
-    groups = "" if group in ("prs", "archived") else (
+    groups = "" if group in ("review", "prs", "archived") else (
         _group("Ready for review", [s for s in shown if s["review"]], "review", projects_of=lambda s: [project_of(s)])
         + _group("Waiting for you", [s for s in shown if s["waiting"]], "waiting"))
-    if group == "archived":
+    if group == "review":
+        groups = (_group("Ready for review", reviews, "review", projects_of=lambda s: [project_of(s)])
+                  or "<p class=muted>No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at.</p>")
+    elif group == "archived":
         groups = _group("Archived on this page", archived, "archived")
     elif group == "prs":
         groups = _pr_table()
