@@ -273,6 +273,7 @@ def all_sessions():
         s["stalled"] = s["turn_open"] and not s["active"] and not s["waiting"]
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
+    mark_overlaps(sessions)
     claimed = {}
     for s in sessions:
         for w in s["work"]:
@@ -395,7 +396,7 @@ def unpushed_work(s):
     commits, the chat was on the branch they are on."""
     repos = {}
     for path, (edited_at, branch, edit_cwd) in s["edited"].items():
-        full = os.path.normpath(path if os.path.isabs(path) else os.path.join(s["cwd"] or HOME, path))
+        full = _full_path(s, path)
         state = repo_state(os.path.dirname(full))
         if not state or not full.startswith(state["root"] + os.sep):
             continue
@@ -403,13 +404,55 @@ def unpushed_work(s):
         entry = repos.setdefault(state["root"], {"root": state["root"], "branch": state["branch"], "dirty": [], "unpushed": []})
         if relative in state["dirty"] and _unchanged_since(full, edited_at):
             entry["dirty"].append(relative)
-        # The recorded branch is the chat folder's, so it only tells us something about this repository's own files.
-        edit_repo = repo_state(edit_cwd) if edit_cwd else None
-        same_repo = edit_repo and edit_repo["root"] == state["root"]
-        known = branch not in ("", "HEAD")  # HEAD: Claude could not tell the branch
-        if relative in state["unpushed"] and (not same_repo or not known or branch == state["branch"]):
+        if relative in state["unpushed"] and _same_branch(state, branch, edit_cwd):
             entry["unpushed"].append(relative)
     return [r for r in repos.values() if r["dirty"] or r["unpushed"]]
+
+
+def _full_path(s, path):
+    return os.path.normpath(path if os.path.isabs(path) else os.path.join(s["cwd"] or HOME, path))
+
+
+def outstanding_edits(s):
+    """The files this chat edited that still have uncommitted or unpushed
+    changes, whoever made them, on the branch the chat edited them on:
+    full path -> time of the chat's last edit."""
+    found = {}
+    for path, (edited_at, branch, edit_cwd) in s["edited"].items():
+        full = _full_path(s, path)
+        state = repo_state(os.path.dirname(full))
+        if not state or not full.startswith(state["root"] + os.sep):
+            continue
+        if os.path.relpath(full, state["root"]) in state["dirty"] | state["unpushed"] and _same_branch(state, branch, edit_cwd):
+            found[full] = edited_at
+    return found
+
+
+def _same_branch(state, branch, edit_cwd):
+    """Whether an edit recorded on branch may be part of state's current
+    branch. The recorded branch is the chat folder's, so it only tells us
+    something about that repository's own files."""
+    edit_repo = repo_state(edit_cwd) if edit_cwd else None
+    same_repo = edit_repo and edit_repo["root"] == state["root"]
+    known = branch not in ("", "HEAD")  # HEAD: Claude could not tell the branch
+    return not same_repo or not known or branch == state["branch"]
+
+
+def mark_overlaps(sessions):
+    """Set s["overlap"]: other chat's title -> files both chats edited whose
+    changes are still not pushed, so two agents may be overwriting each other.
+    The same edit time in both is one edit copied into a forked chat."""
+    editors = {}
+    for s in sessions:
+        s["overlap"] = {}
+        if not s["archived"]:
+            for full, at in outstanding_edits(s).items():
+                editors.setdefault(full, []).append((s, at))
+    for full, chats in editors.items():
+        for s, at in chats:
+            for other, other_at in chats:
+                if other is not s and other_at != at:
+                    s["overlap"].setdefault(other["title"] or "(no prompt)", []).append(full.replace(HOME, "~"))
 
 
 def _unchanged_since(full, edited_at):
@@ -572,7 +615,7 @@ details[data-key=review]>summary h2{color:#4fd1a5}details[data-key=review] .proj
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}
 details[open]>summary::before{transform:rotate(90deg)}summary::-webkit-details-marker{display:none}
 details[data-key=waiting]>summary h2{color:#f5b041}details[data-key=work]>summary h2{color:#e07ad8}
-.title .labels{white-space:normal;font-size:12px}.work{color:#e07ad8;margin-right:10px;display:inline-block}.work::before{content:"⇡ "}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.stall{color:#f0716c;margin-right:8px}.stall::before{content:"■ "}details[data-key=stalled]>summary h2{color:#f0716c}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
+.title .labels{white-space:normal;font-size:12px}.work{color:#e07ad8;margin-right:10px;display:inline-block}.work::before{content:"⇡ "}.wait{color:#f5b041;margin-right:8px}.wait::before{content:"● "}.stall{color:#f0716c;margin-right:8px}.overlap{color:#f0716c;display:inline-block}.overlap::before{content:"⚠ "}.stall::before{content:"■ "}details[data-key=stalled]>summary h2{color:#f0716c}.tabs{display:flex;gap:4px;margin-bottom:14px;border-bottom:1px solid var(--border)}
 .tabs{overflow-x:auto;scrollbar-width:none}.tab{white-space:nowrap;flex:none;padding:7px 12px;text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px}.tab.on{border-color:var(--accent)}
 .live{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3fcf6e;margin-right:7px;box-shadow:0 0 6px #3fcf6e}
 .claude{color:#e8a87c}.codex{color:#8fd3a8}.agy{color:#86b6f6}
@@ -630,6 +673,12 @@ def _rows(sessions, in_project=False, group=""):
         if s["review"] and group != "review":
             wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
         labels = "".join(_work_badge(w) for w in s["work"])
+        if s["overlap"]:
+            files = {f for fs in s["overlap"].values() for f in fs}
+            names = ", ".join(t[:40] for t in s["overlap"])
+            hover = "\n".join(f"{t}: {f}" for t, fs in s["overlap"].items() for f in fs)
+            labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
+                       f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         rows.append(
             f"<tr data-search='{search}'>"
@@ -888,6 +937,8 @@ def watch_for_waiting(interval=30):
             for s in sessions:
                 if s["waiting"]:
                     notices[(s["tool"], s["id"], "wait", s["waiting"])] = (s["waiting"], s)
+                if s["overlap"]:
+                    notices[(s["tool"], s["id"], "overlap", tuple(sorted(s["overlap"])))] = ("Same files as another chat", s)
                 if s["stalled"]:
                     notices[(s["tool"], s["id"], "stalled", "")] = ("Stalled", s)
                 if s["review"]:
