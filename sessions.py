@@ -958,12 +958,105 @@ def find(tool, sid):
     return next((s for s in snapshot() if s["tool"] == tool and s["id"] == sid), None)
 
 
-def session_page(s):
-    msgs = "".join(f"<div class='msg {r}'><div class=role>{r} · {html.escape(ts[:16].replace('T', ' '))}</div>{html.escape(t)}</div>" for r, t, ts in s["messages"])
+LIST_ITEM = re.compile(r"(\s*)([-*+]|\d+[.)])\s+(.*)")
+
+
+def _inline(text):
+    """Escaped text with Markdown `code`, **bold**, *italic* and links."""
+    codes = []
+
+    def keep(m):  # code is set aside so nothing else changes it
+        codes.append(f"<code>{html.escape(m[1])}</code>")
+        return f"\0{len(codes) - 1}\0"
+
+    text = html.escape(re.sub(r"`([^`\n]+)`", keep, text))  # quotes too: URLs below land in href='...'
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"<i>\1</i>", text)
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<a href='\2' target=_blank>\1</a>", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"<u>\1</u>", text)  # a link to a local file: its name
+    text = re.sub(r"(?<!['>])\bhttps?://[^\s<]+[^\s<.,:;)\]]", lambda m: f"<a href='{m[0]}' target=_blank>{m[0]}</a>", text)
+    return re.sub(r"\0(\d+)\0", lambda m: codes[int(m[1])], text)
+
+
+def markdown(text):
+    """The Markdown agents write, as HTML: code blocks, headings, tables,
+    lists, quotes and paragraphs. Line breaks inside a paragraph are kept."""
+    lines, out, para, i = text.split("\n"), [], [], 0
+
+    def flush():
+        if para:
+            out.append("<p>" + "<br>".join(_inline(line) for line in para) + "</p>")
+            para.clear()
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        heading = re.match(r"(#{1,6})\s+(.*)", stripped)
+        item = LIST_ITEM.match(line)
+        if stripped.startswith("```"):
+            flush()
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].strip().startswith("```")), len(lines))
+            out.append(f"<pre><code>{html.escape(chr(10).join(lines[i + 1:end]))}</code></pre>")
+            i = end + 1
+        elif not stripped:
+            flush()
+            i += 1
+        elif heading:
+            flush()
+            out.append(f"<h4>{_inline(heading[2])}</h4>")
+            i += 1
+        elif stripped.startswith("|") and i + 1 < len(lines) and re.fullmatch(r"\|?[\s:|-]*-{3,}[\s:|-]*", lines[i + 1].strip()):
+            flush()
+            end = next((j for j in range(i, len(lines)) if not lines[j].strip().startswith("|")), len(lines))
+            cells = lambda row: [c.strip() for c in row.strip().strip("|").split("|")]
+            head = "".join(f"<th>{_inline(c)}</th>" for c in cells(line))
+            body = "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in cells(row)) + "</tr>" for row in lines[i + 2:end])
+            out.append(f"<table class=md><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+            i = end
+        elif item:
+            flush()
+            # Keep the author's own numbering; nested items by their indent.
+            marker = "•" if item[2] in "-*+" else item[2]
+            out.append(f"<div class=li style='margin-left:{len(item[1]) * 7}px'><span class=mk>{html.escape(marker)}</span><span>{_inline(item[3])}</span></div>")
+            i += 1
+        elif stripped.startswith(">"):
+            flush()
+            out.append(f"<blockquote>{_inline(stripped.lstrip('> '))}</blockquote>")
+            i += 1
+        else:
+            para.append(line)
+            i += 1
+    flush()
+    return "".join(out)
+
+
+def _local_time(stamp):
+    at = _epoch(stamp)
+    return datetime.fromtimestamp(at).strftime("%b %-d, %H:%M") if at else ""
+
+
+def session_page(s, open_turns=3):
+    """The chat as turns, newest first: your message, then the agent's
+    replies in order. The newest few are open; the rest show the prompt."""
+    turns = []
+    for role, text, stamp in s["messages"]:
+        if role == "user" or not turns:
+            turns.append([])
+        turns[-1].append((role, text, stamp))
+    blocks = []
+    for n, turn in enumerate(reversed(turns)):
+        role, text, stamp = turn[0]
+        summary = _title(text) if role == "user" else "(the agent, before your first message)"
+        replies = sum(r == "assistant" for r, _, _ in turn)
+        msgs = "".join(f"<div class='msg {r}'><div class=role>{'You' if r == 'user' else 'Agent'} · {_local_time(ts)}</div>"
+                       f"<div class=md>{markdown(t)}</div></div>" for r, t, ts in turn)
+        blocks.append(f"<details class=turn{' open' if n < open_turns else ''}><summary><span class=when>{_local_time(stamp)}</span>"
+                      f"<span class=prompt>{html.escape(summary)}</span><span class=muted>{replies} repl{'ies' if replies != 1 else 'y'}</span></summary>{msgs}</details>")
     note = "<p class=muted>Antigravity keeps full transcripts in a binary format; this shows its summary. Open it to see everything.</p>" if s["tool"] == "agy" else ""
     body = f"""<p><a href=/>← All sessions</a></p><h1>{html.escape(s['title'] or '(no prompt)')}</h1>
 <p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
-<p>{open_form(s)} <code>{html.escape(resume_command(s))}</code></p>{note}{msgs}"""
+<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>{note}
+<p class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</p>{''.join(blocks)}"""
     return page(s["title"] or "Session", body)
 
 

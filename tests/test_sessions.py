@@ -124,6 +124,30 @@ class Overlaps(unittest.TestCase):
         self.assertEqual(chats[0]["overlap"], {})
 
 
+class Markdown(unittest.TestCase):
+    def test_blocks(self):
+        out = m.markdown("## Head\nline one\nline two\n\n- a\n  1. b\n\n```\n<x>\n```\n| A | B |\n|---|:-:|\n| 1 | 2 |")
+        self.assertIn("<h4>Head</h4><p>line one<br>line two</p>", out)
+        self.assertIn("<span class=mk>•</span><span>a</span>", out)
+        self.assertIn("margin-left:14px'><span class=mk>1.</span>", out)
+        self.assertIn("<pre><code>&lt;x&gt;</code></pre>", out)
+        self.assertIn("<th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td>", out)
+
+    def test_inline(self):
+        self.assertEqual(m._inline("**Cache `a*b`** *now* [f](f.py:3)"), "<b>Cache <code>a*b</code></b> <i>now</i> <u>f</u>")
+        self.assertEqual(m._inline("<script>"), "&lt;script&gt;")
+
+    def test_link_cannot_leave_its_attribute(self):
+        self.assertNotIn("'onmouseover", m._inline("https://x.com/a'onmouseover='alert(1)"))
+
+    def test_page_shows_newest_turn_first(self):
+        s = {"tool": "claude", "id": "x", "title": "t", "models": [], "cwd": "", "archived": False,
+             "messages": [("user", "alpha", ""), ("assistant", "one", ""), ("user", "bravo", ""), ("assistant", "two", "")]}
+        page = m.session_page(s)
+        self.assertLess(page.index("bravo"), page.index("alpha"))
+        self.assertLess(page.index("bravo"), page.index("two"))
+
+
 class Checks(unittest.TestCase):
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}
