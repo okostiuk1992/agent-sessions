@@ -13,7 +13,7 @@ from urllib.parse import quote
 
 from common import HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
-from repos import antigravity_work, mark_overlaps, unpushed_work
+from repos import assign_unclaimed, mark_overlaps, unpushed_work
 from github import open_pull_requests
 
 
@@ -127,7 +127,7 @@ def all_sessions():
         s["prompt"] = prompts[-1] if prompts and s["tool"] != "agy" else s["title"]
         # Active: the agent is generating or a tool is running right now.
         s["active"] = s["turn_open"] and now - s.get("mtime", s["ts"]) <= STALE
-        s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
+        s["work"] = unpushed_work(s)
         record = records.get(s["id"]) if s["tool"] == "claude" else None
         s["waiting"] = waiting_reason(s, now, record)
         s["question"] = waiting_question(s)
@@ -136,20 +136,19 @@ def all_sessions():
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     attach_agents(sessions, children, now)
-    hold_for_side_sessions(sessions, records)
-    apply_reviewed(sessions, now)
     mark_overlaps(sessions)
     claimed = {}
     for s in sessions:
         for w in s["work"]:
             claimed.setdefault(w["root"], set()).update(w["dirty"] + w["unpushed"])
+    assign_unclaimed(sessions, claimed, now)
     for s in sessions:
-        if s["tool"] == "agy":
-            s["work"] = antigravity_work(s, claimed)
-            # Antigravity's edits cannot be read: an idle chat with changes in its project is ready to look at.
-            if not s["turn_open"] and s["work"] and now - s["ts"] >= IDLE:
-                files = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s["work"])
-                s["review"] = f"Idle with {files} changed file{'s' if files != 1 else ''} in its project"
+        # Antigravity's edits cannot be read: an idle chat that changes were given to is ready to look at.
+        if s["tool"] == "agy" and not s["turn_open"] and s["work"] and now - s["ts"] >= IDLE:
+            files = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s["work"])
+            s["review"] = f"Idle with {files} changed file{'s' if files != 1 else ''} in its project"
+    hold_for_side_sessions(sessions, records)
+    apply_reviewed(sessions, now)
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
 
 

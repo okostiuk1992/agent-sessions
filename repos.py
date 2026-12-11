@@ -35,12 +35,18 @@ def repo_state(cwd):
         # Unpushed: commits on this branch missing from its upstream, or from every remote branch when it has none.
         upstream = _git(root, "rev-parse", "--abbrev-ref", "@{u}")
         log = ["log", "@{u}..HEAD"] if upstream else ["log", "HEAD", "--not", "--remotes"]
-        commits = _git(root, *log, "--format=%H", "--name-only") or ""
-        lines = [line for line in commits.splitlines() if line]
-        hashes = [line for line in lines if re.fullmatch(r"[0-9a-f]{40}", line)]
-        unpushed = {line for line in lines if line not in hashes}
+        commits = _git(root, *log, "--format=%H %ct", "--name-only") or ""
+        # Newest commit first: a file's first sighting is its latest unpushed commit, whose time is kept.
+        hashes, committed, at = [], {}, 0
+        for line in filter(None, commits.splitlines()):
+            if re.fullmatch(r"[0-9a-f]{40} \d+", line):
+                hashes.append(line)
+                at = int(line.split()[1])
+            else:
+                committed.setdefault(line, at)
+        unpushed = set(committed)
         branch = (_git(root, "branch", "--show-current") or "").strip()
-        state = {"root": root, "dirty": dirty, "unpushed": unpushed, "commits": len(hashes), "branch": branch}
+        state = {"root": root, "dirty": dirty, "unpushed": unpushed, "committed": committed, "commits": len(hashes), "branch": branch}
     _git_cache[cwd] = (time.time(), state)
     return state
 
@@ -122,19 +128,32 @@ def _unchanged_since(full, edited_at):
         return True  # a deleted file: nothing newer to blame
 
 
-def antigravity_work(s, claimed):
-    """Antigravity's edits cannot be read, so an Antigravity chat takes the
-    uncommitted and unpushed files in its project that no other chat claims,
-    as long as they changed before the chat's last activity."""
-    state = repo_state(s["cwd"]) if s["cwd"] else None
-    if not state:
-        return []
-    taken = claimed.get(state["root"], set())
-    dirty = sorted(f for f in state["dirty"] if f not in taken and _unchanged_since(os.path.join(state["root"], f), s["ts"]))
-    unpushed = sorted(f for f in state["unpushed"] if f not in taken)
-    if not dirty and not unpushed:
-        return []
-    return [{"root": state["root"], "branch": state["branch"], "dirty": dirty, "unpushed": unpushed}]
+def assign_unclaimed(sessions, claimed, now):
+    """Harnesses miss edits: Antigravity reports none, and Codex none it makes
+    through shell scripts. A change no chat claims goes to the chat in that
+    repository whose last activity came first at or after the change (a
+    file's modification time; for a committed file, its latest unpushed
+    commit's time). The chat whose activity followed the change most likely
+    made it; one idle since before it cannot have."""
+    by_root = {}
+    for s in sessions:
+        state = repo_state(s["cwd"]) if s["cwd"] and not s["archived"] else None
+        if state:
+            by_root.setdefault(state["root"], []).append(s)
+    for root, chats in by_root.items():
+        state, taken = repo_state(root), claimed.get(root, set())
+        chats.sort(key=lambda c: c["ts"])
+        for kind, files in (("dirty", state["dirty"]), ("unpushed", state["unpushed"])):
+            for f in sorted(files - taken):
+                path = os.path.join(root, f)
+                at = state["committed"].get(f, now) if kind == "unpushed" else os.path.getmtime(path) if os.path.exists(path) else now
+                owner = next((c for c in chats if c["ts"] >= at - EDIT_SLACK), None)
+                if owner:
+                    entry = next((w for w in owner["work"] if w["root"] == root), None)
+                    if not entry:
+                        entry = {"root": root, "branch": state["branch"], "dirty": [], "unpushed": []}
+                        owner["work"].append(entry)
+                    entry[kind].append(f)
 
 
 @functools.cache

@@ -232,6 +232,22 @@ class SubAgents(unittest.TestCase):
         self.assertEqual([(a["name"], a["running"]) for a in parent["agents"]], [("B", True), ("A", False)])
 
 
+class UnclaimedWork(unittest.TestCase):
+    def test_change_goes_to_the_chat_active_after_it(self):
+        now = time.time()
+        repo = {"root": "/r", "branch": "b", "dirty": set(), "unpushed": {"a.py", "mine.py"}, "committed": {"a.py": now - 600, "mine.py": now - 600}}
+        old = repos.repo_state
+        repos.repo_state = lambda cwd: repo
+        self.addCleanup(setattr, repos, "repo_state", old)
+        idle = {"tool": "agy", "id": "i", "cwd": "/r", "archived": False, "ts": now - 86000, "work": []}
+        codex_chat = {"tool": "codex", "id": "c", "cwd": "/r", "archived": False, "ts": now - 500, "work": []}
+        later = {"tool": "claude", "id": "l", "cwd": "/r", "archived": False, "ts": now, "work": []}
+        repos.assign_unclaimed([later, idle, codex_chat], {"/r": {"mine.py"}}, now)
+        self.assertEqual(idle["work"], [])
+        self.assertEqual(codex_chat["work"], [{"root": "/r", "branch": "b", "dirty": [], "unpushed": ["a.py"]}])
+        self.assertEqual(later["work"], [])
+
+
 class Checks(unittest.TestCase):
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}
