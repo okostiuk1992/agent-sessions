@@ -1,11 +1,14 @@
 // Agent sessions in the menu bar: how many chats wait for you, and the chats to look at.
-// It polls the local page's /summary every 5 s; a click opens a chat's page in the browser.
+// It polls the local page's /summary every 5 s. A chat opens in its own app (and counts as reviewed);
+// with ⌥ (Option) held, its page opens in the browser. Opening the app yourself opens the page.
 // Built by the page's Settings (Startup card) into /Applications/Agent Sessions.app: state.build_menu_bar_app.
 import AppKit
 
 let base = URL(string: "http://127.0.0.1:7340")!
 
 struct Chat: Decodable {
+    let tool: String
+    let id: String
     let status: String
     let detail: String
     let prompt: String
@@ -23,6 +26,18 @@ final class Tray: NSObject, NSApplicationDelegate {
     var item: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Opened again from Applications or Spotlight while one runs: the page is what you came for; one icon is enough.
+        let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+            .filter { $0 != NSRunningApplication.current }
+        if !others.isEmpty {
+            openPage()
+            NSApp.terminate(nil)
+            return
+        }
+        // Opened by you (not started at login by its LaunchAgent): open the page too.
+        if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] != "local.agent-sessions.tray" {
+            openPage()
+        }
         // A full menu bar puts a new item behind the notch. Ask for a place near the right edge the first time;
         // macOS keeps the place you ⌘-drag it to afterwards.
         UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position AgentSessions": 120])
@@ -65,8 +80,8 @@ final class Tray: NSObject, NSApplicationDelegate {
             menu.addItem(withTitle: "\(heading) (\(chats.count))", action: nil, keyEquivalent: "")
             for chat in chats {
                 let entry = action(String(chat.prompt.prefix(60)), #selector(openChat(_:)))
-                entry.representedObject = chat.url
-                entry.toolTip = chat.detail
+                entry.representedObject = chat
+                entry.toolTip = [chat.detail, "Click: open in its app · ⌥-click: open its page"].filter { !$0.isEmpty }.joined(separator: "\n")
                 entry.attributedTitle = NSAttributedString(string: String(chat.prompt.prefix(60)) + "  " + chat.project,
                                                            attributes: [.font: NSFont.menuFont(ofSize: 0)])
                 menu.addItem(entry)
@@ -94,9 +109,27 @@ final class Tray: NSObject, NSApplicationDelegate {
     }
 
     @objc func openChat(_ sender: NSMenuItem) {
-        if let path = sender.representedObject as? String, let url = URL(string: path, relativeTo: base) {
-            NSWorkspace.shared.open(url)
+        guard let chat = sender.representedObject as? Chat else { return }
+        if NSEvent.modifierFlags.contains(.option) {
+            if let url = URL(string: chat.url, relativeTo: base) { NSWorkspace.shared.open(url) }
+            return
         }
+        // The page's Open button: in the harness's own app (Terminal when the app cannot show it), and marked reviewed.
+        var request = URLRequest(url: base.appendingPathComponent("open"))
+        request.httpMethod = "POST"
+        request.setValue(base.absoluteString, forHTTPHeaderField: "Origin")  // the page accepts actions only from itself
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        var form = URLComponents()
+        form.queryItems = [URLQueryItem(name: "tool", value: chat.tool), URLQueryItem(name: "id", value: chat.id), URLQueryItem(name: "where", value: "app")]
+        request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+        URLSession.shared.dataTask(with: request) { _, _, _ in
+            DispatchQueue.main.async { self.refresh() }  // it is reviewed now: the menu drops it
+        }.resume()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openPage()  // clicked in the Dock, Applications or Spotlight while it runs
+        return false
     }
 
     @objc func openPage() { NSWorkspace.shared.open(base) }

@@ -590,16 +590,16 @@ def session_page(s, open_turns=3, parent=None, agent=None):
 class Handler(BaseHTTPRequestHandler):
     def _send(self, status, body, ctype="text/html; charset=utf-8", headers=()):
         data = body.encode()
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        for k, v in headers:
-            self.send_header(k, v)
-        self.end_headers()
         try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
-            pass  # the browser moved on (a reload, or an app opening) before the answer arrived
+            pass  # best effort: the browser moved on (a reload, or an app opening) before the answer arrived
 
     def do_GET(self):
         url = urlparse(self.path)

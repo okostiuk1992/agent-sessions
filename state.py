@@ -1016,7 +1016,7 @@ def summarize_status():
     order = ("waiting", "stalled", "review")
     look = sorted((s for s in chats if s["status"] in order), key=lambda s: (order.index(s["status"]), s["ts"]))
     return {"counts": {status: sum(s["status"] == status for s in chats) for status in STATUSES},
-            "chats": [{"status": s["status"], "detail": s["detail"], "prompt": s["prompt"] or s["title"] or "(no prompt)",
+            "chats": [{"tool": s["tool"], "id": s["id"], "status": s["status"], "detail": s["detail"], "prompt": s["prompt"] or s["title"] or "(no prompt)",
                        "project": os.path.basename(project_of(s)), "url": f"/s?tool={s['tool']}&id={quote(s['id'])}"} for s in look[:15]],
             "problems": [f"Cannot read {source}" for source in health_problems()]}
 
