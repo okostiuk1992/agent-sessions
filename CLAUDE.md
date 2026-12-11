@@ -1,10 +1,22 @@
 # Agent sessions
 
-A local page (`sessions.py`, port 7340; its CSS and JavaScript in `static/`) for Claude Code, Codex and Antigravity chats from the last 24 hours.
+A local page (port 7340) for Claude Code, Codex and Antigravity chats from the last 24 hours.
+
+| File | What it holds |
+|---|---|
+| `sessions.py` | Entry point: starts the watcher threads and the server, restarts on code changes |
+| `common.py` | Shared constants and helpers |
+| `harness.py` | Reading each harness's files (transcripts, Antigravity summaries, desktop-app records) |
+| `repos.py` | Git: unpushed work, files two chats edited, worktrees, GitHub remotes |
+| `github.py` | Pull requests through `gh` |
+| `state.py` | What each chat is doing, the snapshot, notifications, watcher loops |
+| `web.py` | Pages, Markdown, the HTTP handler; CSS and JavaScript in `static/` |
+
+Dependencies run one way: `common` ← `harness`, `repos`, `github` ← `state` ← `web` ← `sessions`. Read `state._open_prs` through the module: the PR thread replaces it.
 
 - Python standard library only. External commands: `git`, `gh`, `osascript`, `open`.
 - Test: `python3 -m unittest discover tests`. Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
-- The server restarts itself (same process, `os.execv`) within a second of a change to `sessions.py` or `static/`, once the new code imports; until then the old code keeps serving. `server.log` says which.
+- The server restarts itself (same process, `os.execv`) within a second of a change to any `*.py` file or `static/`, once the new code imports; until then the old code keeps serving. `server.log` says which.
 
 ## Where the data comes from
 

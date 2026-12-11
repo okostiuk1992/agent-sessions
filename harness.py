@@ -1,0 +1,322 @@
+"""Reading each harness's own files: Claude Code and Codex transcripts, Antigravity's summaries, the Claude desktop app's records."""
+import glob
+import json
+import re
+import os
+import shutil
+import sqlite3
+import tempfile
+from datetime import datetime
+from urllib.parse import unquote
+
+from common import HOME, RECENT, STALE, _cached, _epoch, _iso, _lines, _read_json
+
+
+PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
+
+
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+
+
+PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$", re.M)
+
+
+def _text(content):
+    """Plain text of a message's content, skipping tool calls and results."""
+    if isinstance(content, str):
+        return content
+    parts = []
+    for block in content or []:
+        if isinstance(block, dict) and block.get("type") in ("text", "input_text", "output_text"):
+            parts.append(block.get("text", ""))
+    return "\n".join(parts)
+
+
+def _is_prompt(text):
+    t = text.strip()
+    return bool(t) and not t.startswith(("<", "# AGENTS.md instructions"))
+
+
+def _title(text):
+    """First meaningful line of a prompt: inside a Machinist request entry if
+    there is one, skipping image placeholders."""
+    # Codex puts attached files first; your words follow a "## My request" heading.
+    text = re.split(r"^## My request[^\n]*:\s*$", text, maxsplit=1, flags=re.M)[-1]
+    if '<entry kind="request"' in text:
+        text = text.split('<entry kind="request"', 1)[1].split(">", 1)[-1].split("</entry>", 1)[0]
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith("[Image"):
+            return line[:120]
+    return ""
+
+
+def _unfinished(s):
+    """Names of tool calls that never got a result. Results can be written
+    before their calls, so match them as sets rather than in order."""
+    done = s.pop("done")
+    # The latest question still unanswered, as text.
+    s["question"] = next((text for call, text in reversed(s.pop("asked").items()) if call not in done), "")
+    return [name for call, name in s["pending"].items() if call not in done and name not in AGENT_TOOLS]
+
+
+def question_text(args):
+    """Readable text of a question tool's input: each question with its
+    choices, or the plan waiting for approval."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return args
+    if not isinstance(args, dict):
+        return ""
+    if args.get("plan"):
+        return "Approve this plan?\n" + args["plan"]
+    lines = []
+    for q in args.get("questions") or []:
+        lines.append(q.get("question", ""))
+        lines += [f"  • {o.get('label', '')}" + (f": {o['description']}" if o.get("description") else "") for o in q.get("options") or []]
+    return "\n".join(lines)
+
+
+def _last_paragraph(text):
+    return next((p.strip() for p in reversed(text.split("\n\n")) if p.strip()), "")
+
+
+# --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
+def _new_session(tool, path, sid=""):
+    return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
+            "prs": set(), "edited": {}, "asked": {}, "updated": _iso(os.path.getmtime(path))}
+
+
+def parse_claude(path):
+    s = _new_session("claude", path, os.path.basename(path)[:-6])
+    for line in _lines(path):
+        s["prs"].update(PR_URL.findall(line))
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        s["cwd"] = d.get("cwd") or s["cwd"]  # the latest folder: a chat can move
+        if d.get("isSidechain"):
+            continue
+        if d.get("type") in ("user", "assistant") and d.get("timestamp"):
+            s["last"] = max(s.get("last", ""), d["timestamp"])
+        m = d.get("message") or {}
+        for block in m.get("content") if isinstance(m.get("content"), list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                s["pending"][block.get("id")] = block.get("name", "")
+                if block.get("name") in QUESTION_TOOLS:
+                    s["asked"][block.get("id")] = question_text(block.get("input"))
+                path = (block.get("input") or {}).get("file_path") or (block.get("input") or {}).get("notebook_path")
+                if block.get("name", "").endswith("wrap_up"):
+                    # The desktop app's end-of-turn box; its "ask" is a question waiting for your answer.
+                    s["ask"] = ((block.get("input") or {}).get("ask") or "").strip()
+                if block.get("name") in EDIT_TOOLS and isinstance(path, str):
+                    s["edited"][path] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
+            elif block.get("type") == "tool_result":
+                s["done"].add(block.get("tool_use_id"))
+                s["turn_open"] = True  # the agent goes on with the result
+        if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
+            # Text the app adds as if you wrote it (hook feedback, skills, other sessions' messages, summaries) is a note.
+            role = "note" if d.get("isMeta") or d.get("isCompactSummary") else "user"
+            s["messages"].append((role, _text(m["content"]), d.get("timestamp", "")))
+            s["ask"] = ""  # you answered
+            s["turn_open"] = True
+        elif d.get("type") == "assistant":
+            if m.get("stop_reason"):
+                s["turn_open"] = m["stop_reason"] != "end_turn"
+            if m.get("model") and not m["model"].startswith("<") and m["model"] not in s["models"]:
+                s["models"].append(m["model"])
+            if _text(m.get("content")).strip():
+                s["messages"].append(("assistant", _text(m["content"]), d.get("timestamp", "")))
+    s["pending"] = _unfinished(s)
+    return s
+
+
+# --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl -------------------
+def parse_codex(path):
+    s = _new_session("codex", path)
+    for line in _lines(path):
+        s["prs"].update(PR_URL.findall(line))
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        p = d.get("payload") or {}
+        # Only the conversation counts as activity: the app logs other events when it merely opens a thread.
+        if d.get("type") == "response_item" and d.get("timestamp"):
+            s["last"] = max(s.get("last", ""), d["timestamp"])
+        if d.get("type") == "session_meta":
+            if p.get("parent_thread_id"):
+                if p.get("thread_source") != "subagent":
+                    return None  # an automatic check, such as a guardian review of an approval
+                # A sub-agent the chat spawned: listed under it. Its history starts as a copy of the parent's.
+                s["parent"] = p["parent_thread_id"]
+                s["agent"] = " · ".join(filter(None, [p.get("agent_nickname"), p.get("agent_role")]))
+                s["task"] = os.path.basename(p.get("agent_path") or "").replace("_", " ")
+            s["id"], s["cwd"] = p.get("id", ""), p.get("cwd", "")
+            s["branch"] = (p.get("git") or {}).get("branch") or ""
+        elif d.get("type") == "turn_context":
+            s["cwd"] = p.get("cwd") or s["cwd"]
+            if p.get("model") and p["model"] not in s["models"]:
+                s["models"].append(p["model"])
+        elif d.get("type") == "event_msg" and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
+            s["turn_open"] = p["type"] == "task_started"
+        elif d.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
+            s["pending"][p.get("call_id")] = p.get("name", "")
+            if p.get("name") in QUESTION_TOOLS:
+                s["asked"][p.get("call_id")] = question_text(p.get("arguments") or p.get("input"))
+            code = p.get("input") or p.get("arguments") or ""
+            if "File: " in code:
+                for f in PATCH_FILE.findall(code):
+                    if "${" not in f:
+                        s["edited"][f] = (_epoch(d.get("timestamp")) or 0, s.get("branch", ""), s["cwd"])
+        elif d.get("type") == "response_item" and p.get("type") in ("function_call_output", "custom_tool_call_output"):
+            s["done"].add(p.get("call_id"))
+        elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+            text = _text(p.get("content"))
+            if p["role"] == "assistant" or _is_prompt(text):
+                s["messages"].append((p["role"], text, d.get("timestamp", "")))
+    s["pending"] = _unfinished(s)
+    return s if s["id"] else None
+
+
+# --- Antigravity: summaries only (full transcripts are protobuf) -------------
+def _pb(data):
+    """A protobuf message's top-level fields: (number, int or bytes) pairs."""
+    fields, i = [], 0
+
+    def varint():
+        nonlocal i
+        n = shift = 0
+        while True:
+            c = data[i]
+            i += 1
+            n |= (c & 0x7F) << shift
+            shift += 7
+            if c < 0x80:
+                return n
+
+    while i < len(data):
+        key = varint()
+        wire = key & 7
+        if wire == 0:
+            fields.append((key >> 3, varint()))
+        elif wire == 2:
+            size = varint()
+            fields.append((key >> 3, data[i:i + size]))
+            i += size
+        elif wire in (1, 5):
+            i += 8 if wire == 1 else 4
+        else:
+            raise ValueError("unsupported wire type")
+    return fields
+
+
+def _pb_values(data, *path):
+    """The messages or strings at a path of nested fields."""
+    values = [data]
+    for number in path:
+        values = [v for d in values for n, v in _pb(d) if n == number and isinstance(v, bytes)]
+    return values
+
+
+def _pb_text(data, *path):
+    return next((v.decode("utf-8", "replace") for v in _pb_values(data, *path)), "")
+
+
+def approval_request(raw):
+    """What an Antigravity chat waits for you to allow, as text, or "". Its
+    summary keeps a step that needs you at field 8.1, whatever the tool: 5.4.2
+    names the tool, 140.1 holds its arguments (CommandLine, or ServerName,
+    ToolName and Arguments for an MCP tool) and 5.34.5, when present, says
+    why. A running chat sits like that, unchanged, until you answer."""
+    data = raw.encode() if isinstance(raw, str) else raw or b""
+    try:
+        for step in _pb_values(data, 8, 1):
+            args = {_pb_text(kv, 1): _pb_text(kv, 2) for kv in _pb_values(step, 140, 1)}
+            what = args.get("CommandLine") or "/".join(filter(None, [args.get("ServerName"), args.get("ToolName")]))
+            lines = [" ".join(filter(None, [_pb_text(step, 5, 4, 2), what])), args.get("Arguments", "")[:300], _pb_text(step, 5, 34, 5)]
+            return "\n".join(filter(None, lines)) or "A step needs your approval"
+    except (IndexError, ValueError):
+        pass
+    return ""
+
+
+def antigravity_sessions():
+    found, headless = {}, set()
+    for app in ("antigravity-cli", "antigravity"):
+        db = os.path.join(HOME, ".gemini", app, "conversation_summaries.db")
+        if not os.path.exists(db):
+            continue
+        with tempfile.TemporaryDirectory() as tmp:  # copy: agy keeps the file locked
+            for suffix in ("", "-wal", "-shm"):
+                if os.path.exists(db + suffix):
+                    shutil.copy(db + suffix, os.path.join(tmp, "s.db" + suffix))
+            con = sqlite3.connect(os.path.join(tmp, "s.db"))
+            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status,raw_summary,not_fully_idle,"
+                               "nesting_depth,parent_conversation_id,agent_name FROM conversation_summaries").fetchall()
+            # One-shot runs of the agy command (agy -p "…"): started from the command line, with no
+            # turn of yours after the prompt. They are jobs, not chats; only the app's file says so.
+            headless.update(cid for cid, in con.execute("SELECT conversation_id FROM conversation_summaries"
+                                                         " WHERE source='CORTEX_TRAJECTORY_SOURCE_CLI' AND last_user_input_step_index<0"))
+            con.close()
+        for cid, title, preview, workspaces, updated, steps, status, raw, busy, depth, parent, agent in rows:
+            try:
+                uris = json.loads(workspaces or "[]")
+            except ValueError:
+                uris = (workspaces or "").split(",")
+            cwd = unquote(uris[0]).removeprefix("file://") if uris else ""
+            stamp = datetime.fromisoformat(str(updated)).timestamp()
+            # turn_open: the chat's own status stays IDLE while a sub-agent it started runs; not_fully_idle covers both.
+            found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
+                          "title": title, "messages": [("user", preview, "")], "steps": steps,
+                          "pending": [],
+                          "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
+                          "question": approval_request(raw)}
+            found[cid]["ask"] = "Waiting for your approval" if found[cid]["question"] else ""
+            if depth:  # a sub-agent the chat started: listed under it
+                found[cid].update(parent=parent, agent=agent or "sub-agent", task=title or preview or "")
+    return [s for cid, s in found.items() if cid not in headless]
+
+
+# Calls that wait on another agent, not on you.
+AGENT_TOOLS = {"Agent", "Task", "SendMessage", "spawn_agent", "wait", "wait_agent", "send_input", "close_agent", "resume_agent"}
+
+
+QUESTION_TOOLS = {"AskUserQuestion", "ExitPlanMode", "request_user_input"}
+
+
+def claude_agents(s, now):
+    """A Claude Code chat's sub-agents from the last day, from the .meta.json
+    the CLI writes beside each one's transcript under <session>/subagents."""
+    agents = []
+    for meta_path in glob.glob(os.path.join(s["path"][:-len(".jsonl")], "subagents", "*.meta.json")):
+        meta = _cached(meta_path, _read_json) or {}
+        log = meta_path[:-len(".meta.json")] + ".jsonl"
+        at = os.path.getmtime(log if os.path.exists(log) else meta_path)
+        if now - at <= RECENT:
+            agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
+                           "running": not meta.get("finished") and now - at <= STALE, "at": at})
+    return agents
+
+
+def desktop_records():
+    """The Claude desktop app's record of each Claude Code chat it ran, by CLI session id."""
+    records = {}
+    pattern = os.path.join(HOME, "Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json")
+    for path in sorted(glob.glob(pattern), key=os.path.getmtime):
+        record = _cached(path, _read_json)
+        if record:
+            for key in (record.get("cliSessionId"), record.get("lastAssistantCliSessionId")):
+                if key:
+                    records[key] = record
+    return records
+
+
+def claude_desktop_id(cli_session_id):
+    """The Claude desktop app's local_ id for a Claude Code session it ran, or None."""
+    return (desktop_records().get(cli_session_id) or {}).get("sessionId")

@@ -1,0 +1,117 @@
+"""Your pull requests on GitHub, through the gh CLI and each of your accounts."""
+import json
+import os
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from common import HOME
+
+
+PR_TTL = 120  # seconds to keep a pull request's status before asking GitHub again
+
+
+# --- Pull requests --------------------------------------------------------
+def _gh_run(args, **kwargs):
+    """Run gh from the home folder: inside a repository gh takes its host from
+    the git remote, and an SSH host alias there breaks every call."""
+    return subprocess.run(args, capture_output=True, text=True, cwd=HOME, **kwargs)
+
+
+def _gh_accounts():
+    """Your GitHub accounts and their tokens, from the gh CLI."""
+    # JSON, because the plain output leaves names out when not run in a terminal.
+    status = _gh_run(["gh", "auth", "status", "--json", "hosts"])
+    try:
+        logins = [a["login"] for a in json.loads(status.stdout)["hosts"]["github.com"] if a.get("state") == "success"]
+    except (ValueError, KeyError, TypeError):
+        logins = []
+    accounts = {}
+    for login in dict.fromkeys(logins):
+        token = _gh_run(["gh", "auth", "token", "-u", login]).stdout.strip()
+        if token:
+            accounts[login] = token
+    return accounts
+
+
+_accounts = None
+
+
+_pr_cache = {}  # (repo, number) -> (fetched_at, pr or None)
+
+
+PR_FIELDS = "url,title,state,isDraft,author,updatedAt,headRefName,statusCheckRollup,reviewDecision"
+
+
+FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+
+
+def _checks(rollup):
+    """"failing", "pending", "passing", or "" for a pull request with no checks.
+    Check runs have a status and a conclusion; commit statuses have a state.
+    Only the latest run of each check counts: reruns leave the old ones listed."""
+    latest = {}
+    for c in sorted(rollup, key=lambda c: c.get("startedAt") or ""):
+        latest[(c.get("workflowName"), c.get("name") or c.get("context"))] = c
+    states = [c.get("conclusion") or c.get("state") or "" if c.get("status", "COMPLETED") == "COMPLETED" else "PENDING" for c in latest.values()]
+    if any(s in FAILED for s in states):
+        return "failing"
+    if any(s in ("PENDING", "EXPECTED", "") for s in states):
+        return "pending"
+    return "passing" if states else ""
+
+
+def pull_request(repo, number):
+    """A pull request's state, read with whichever of your accounts can see it."""
+    global _accounts
+    hit = _pr_cache.get((repo, number))
+    if hit and time.time() - hit[0] < PR_TTL:
+        return hit[1]
+    if _accounts is None:
+        _accounts = _gh_accounts()
+    pr = None
+    owner = repo.split("/")[0].lower()
+    # Try the account named like the owner first; the rest only when it cannot see the repository.
+    for _, token in sorted(_accounts.items(), key=lambda item: item[0].lower() != owner):
+        result = _gh_run(["gh", "pr", "view", number, "-R", repo, "--json", PR_FIELDS], env={**os.environ, "GH_TOKEN": token})
+        if result.returncode == 0:
+            d = json.loads(result.stdout)
+            pr = {"repo": repo, "number": int(number), "url": d["url"], "title": d["title"], "state": d["state"].lower(),
+                  "draft": d["isDraft"], "author": d["author"]["login"], "updated": d["updatedAt"], "branch": d["headRefName"],
+                  "checks": _checks(d["statusCheckRollup"] or []), "review": d["reviewDecision"] or ""}
+            break
+    _pr_cache[(repo, number)] = (time.time(), pr)
+    return pr
+
+
+_search = (0, set())  # (fetched_at, your open pull requests as (repo, number))
+
+
+def my_open_prs():
+    """Every open pull request any of your accounts authored, from GitHub search."""
+    global _accounts, _search
+    if time.time() - _search[0] < PR_TTL:
+        return _search[1]
+    if _accounts is None:
+        _accounts = _gh_accounts()
+    keys = set()
+    for token in _accounts.values():
+        result = _gh_run(["gh", "search", "prs", "--author", "@me", "--state", "open", "--limit", "200",
+                          "--json", "repository,number"], env={**os.environ, "GH_TOKEN": token})
+        if result.returncode == 0:
+            keys.update((d["repository"]["nameWithOwner"], str(d["number"])) for d in json.loads(result.stdout))
+    _search = (time.time(), keys)
+    return keys
+
+
+def open_pull_requests(sessions):
+    """Your open pull requests: all of them on GitHub, plus any these chats
+    mention, each with the chats that mention it."""
+    chats = {key: [] for key in my_open_prs()}
+    for s in sessions:
+        for key in s["prs"]:
+            chats.setdefault(key, []).append(s)
+    with ThreadPoolExecutor(8) as pool:
+        found = list(pool.map(lambda key: (pull_request(*key), chats[key]), chats))
+    mine = [(pr, cs) for pr, cs in found if pr and pr["state"] == "open" and pr["author"] in _accounts]
+    return sorted(mine, key=lambda item: item[0]["updated"], reverse=True)

@@ -1,0 +1,343 @@
+"""What each chat is doing (waiting, ready for review, stalled, archived), the shared snapshot, notifications and the watcher loops."""
+import glob
+import hashlib
+import json
+import re
+import os
+import shlex
+import sqlite3
+import subprocess
+import time
+from urllib.parse import quote
+
+from common import HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
+from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
+from repos import antigravity_work, mark_overlaps, unpushed_work
+from github import open_pull_requests
+
+
+# --- Archive --------------------------------------------------------------
+HIDDEN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archived.json")
+
+
+def hidden():
+    """Chats archived on this page, "tool:id" -> when: Claude Code and
+    Antigravity have no archive command. An older file is a plain list with
+    no times: its chats count as archived long ago."""
+    keys = _read_json(HIDDEN_FILE) or {}
+    return keys if isinstance(keys, dict) else dict.fromkeys(keys, 0)
+
+
+def _save_hidden(keys):
+    with open(HIDDEN_FILE, "w") as f:
+        json.dump(dict(sorted(keys.items())), f, indent=0)
+
+
+def set_hidden(key, hide):
+    keys = hidden()
+    if hide:
+        keys[key] = time.time()
+    else:
+        keys.pop(key, None)
+    _save_hidden(keys)
+
+
+def prune_hidden(keys, present):
+    """Forget chats archived more than a day ago that no longer show up:
+    they have left the page anyway. Returns the keys kept."""
+    cutoff = time.time() - RECENT
+    kept = {k: at for k, at in keys.items() if at > cutoff or k in present}
+    if kept != keys:
+        _save_hidden(kept)
+    return kept
+
+
+def archive(s):
+    """Archive a chat: with `codex archive` for Codex, on this page for the rest."""
+    if s["tool"] == "codex":
+        if subprocess.run(["codex", "archive", s["id"]], capture_output=True).returncode == 0:
+            _cache.clear()  # its file moved to ~/.codex/archived_sessions
+            return
+    set_hidden(f"{s['tool']}:{s['id']}", True)
+
+
+def all_sessions():
+    """Chats with activity in the last day, archived ones marked, newest first. Machinist jobs are left out."""
+    now = time.time()
+    sessions = []
+    files = [(p, parse_claude) for p in glob.glob(os.path.join(HOME, ".claude/projects/*/*.jsonl"))]
+    files += [(p, parse_codex) for p in glob.glob(os.path.join(HOME, ".codex/sessions/**/*.jsonl"), recursive=True)]
+    for path, parse in files:
+        mtime = os.path.getmtime(path)
+        # The file's time is only a first cut: apps append bookkeeping to old chats.
+        if now - mtime <= RECENT and (session := _cached(path, parse)):
+            ts = _epoch(session.get("last")) or mtime
+            sessions.append({**session, "ts": ts, "updated": _iso(ts), "mtime": mtime, "path": path})
+    try:
+        sessions += [s for s in antigravity_sessions() if now - s["ts"] <= RECENT]
+    except (OSError, sqlite3.Error, ValueError):
+        pass
+    # Sub-agents are listed under the chat that started them, not as chats of their own.
+    children = [s for s in sessions if s.get("parent")]
+    sessions = [s for s in sessions if not s.get("parent")]
+    records = desktop_records()
+    archived = prune_hidden(hidden(), {f"{s['tool']}:{s['id']}" for s in sessions})
+    for s in sessions:
+        s["archived"] = f"{s['tool']}:{s['id']}" in archived
+    sessions = [s for s in sessions if s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
+                and not (records.get(s["id"]) or {}).get("isArchived")]
+    for s in sessions:
+        prompts = [t for t in (_title(m) for r, m, _ in s["messages"] if r == "user") if t]
+        s.setdefault("title", prompts[0] if prompts else "")
+        # Lists show your latest prompt: what the chat is doing now. Antigravity's own title already says that.
+        s["prompt"] = prompts[-1] if prompts and s["tool"] != "agy" else s["title"]
+        # Active: the agent is generating or a tool is running right now.
+        s["active"] = s["turn_open"] and now - s.get("mtime", s["ts"]) <= STALE
+        s["work"] = [] if s["tool"] == "agy" else unpushed_work(s)
+        record = records.get(s["id"]) if s["tool"] == "claude" else None
+        s["waiting"] = waiting_reason(s, now, record)
+        s["question"] = waiting_question(s)
+        # Stalled: the turn never ended, yet nothing was written for STALE seconds (the app quit or crashed).
+        s["stalled"] = s["turn_open"] and not s["active"] and not s["waiting"]
+        # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
+        s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
+    attach_agents(sessions, children, now)
+    hold_for_side_sessions(sessions, records)
+    mark_overlaps(sessions)
+    claimed = {}
+    for s in sessions:
+        for w in s["work"]:
+            claimed.setdefault(w["root"], set()).update(w["dirty"] + w["unpushed"])
+    for s in sessions:
+        if s["tool"] == "agy":
+            s["work"] = antigravity_work(s, claimed)
+            # Antigravity's edits cannot be read: an idle chat with changes in its project is ready to look at.
+            if not s["turn_open"] and s["work"] and now - s["ts"] >= IDLE:
+                files = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s["work"])
+                s["review"] = f"Idle with {files} changed file{'s' if files != 1 else ''} in its project"
+    return sorted(sessions, key=lambda s: s["ts"], reverse=True)
+
+
+def desktop_waiting(record):
+    """What the Claude desktop app says a chat needs from you after its last turn, or ""."""
+    if record.get("interruptedAwaitingPerson"):
+        return "Waiting for you"
+    summary = record.get("postTurnSummary") or {}
+    # Only a summary of the latest turn counts; an older one is out of date.
+    if record.get("postTurnSummaryFor") != record.get("lastAssistantUuid"):
+        return ""
+    # "review_ready" only means the work is done; it needs no input, so it does not count.
+    if summary.get("status_category") == "blocked":
+        return summary.get("needs_action") or "Blocked on you"
+    return ""
+
+
+def review_note(record):
+    """The Claude desktop app's note when a chat's latest turn finished with work ready to review, or ""."""
+    if not record or record.get("postTurnSummaryFor") != record.get("lastAssistantUuid"):
+        return ""
+    summary = record.get("postTurnSummary") or {}
+    if summary.get("status_category") != "review_ready":
+        return ""
+    return summary.get("status_detail") or "Ready for review"
+
+
+def waiting_question(s):
+    """What a waiting chat wants answered: the question tool's text or the
+    step to approve, else the end of the agent's last message."""
+    if not s["waiting"] or s["question"]:
+        return s["question"] if s["waiting"] else ""
+    if not s["messages"] or s["messages"][-1][0] != "assistant":
+        return ""
+    last = _last_paragraph(s["messages"][-1][1])
+    return "" if last == s["waiting"] else last
+
+
+def attach_agents(sessions, children, now):
+    """Set s["agents"], newest first: Claude Code's from their files, and the
+    Codex and Antigravity sub-agent threads whose parent is the chat."""
+    by_id = {s["id"]: s for s in sessions}
+    for s in sessions:
+        s["agents"] = claude_agents(s, now) if s["tool"] == "claude" else []
+    for c in children:
+        if c["parent"] in by_id:
+            by_id[c["parent"]]["agents"].append({"name": c["agent"] or "sub-agent", "task": c.get("task", ""), "at": c["ts"],
+                                                  "running": c["turn_open"] and now - c.get("mtime", c["ts"]) <= STALE})
+    for s in sessions:
+        s["agents"].sort(key=lambda a: a["at"], reverse=True)
+
+
+def hold_for_side_sessions(sessions, records):
+    """Set s["children"], how many side sessions a Claude desktop chat started
+    are still working (their record's spawnedFrom names it). Such a chat is
+    not ready for review yet, whatever its own last turn said; nor is one with
+    a sub-agent still running."""
+    record = lambda s: (records.get(s["id"]) or {}) if s["tool"] == "claude" else {}
+    by_local = {record(s).get("sessionId"): s for s in sessions if record(s)}
+    for s in sessions:
+        s["children"] = 0
+    for s in sessions:
+        parent = by_local.get((record(s).get("spawnedFrom") or {}).get("sessionId"))
+        if parent and s["active"]:
+            parent["children"] += 1
+    for s in sessions:
+        # Nor is a chat whose own sub-agents still run.
+        if s["children"] or any(a["running"] for a in s.get("agents", [])):
+            s["review"] = ""
+
+
+def finished_with_edits(s, now):
+    """For harnesses without a review status of their own: the agent's turn
+    has ended, it edited files since your last prompt, and nothing is still
+    running. Returns a short note, or ""."""
+    if s["turn_open"] or s["pending"] or now - s["ts"] < IDLE:
+        return ""
+    if not s["messages"] or s["messages"][-1][0] != "assistant":
+        return ""
+    since = max((_epoch(ts) or 0 for role, _, ts in s["messages"] if role == "user"), default=0)
+    changed = [path for path, (at, *_rest) in s["edited"].items() if at > since]
+    if not changed:
+        return ""
+    return f"Finished: {len(changed)} file{'s' if len(changed) != 1 else ''} changed since your last message"
+
+
+def waiting_reason(s, now, record=None):
+    """Why a chat is waiting for the user, or "" when it is not. A tool call
+    with no result is not enough: it may just be a long-running command."""
+    if any(name in QUESTION_TOOLS for name in s["pending"]):
+        return "Asked you a question"
+    if s.get("ask"):
+        return s["ask"]
+    if record is not None:
+        return desktop_waiting(record)
+    last = s["messages"][-1] if s["messages"] else None
+    if last and last[0] == "assistant" and not s["pending"] and not s["turn_open"]:
+        tail = last[1].strip().splitlines()[-1].strip() if last[1].strip() else ""
+        if tail.endswith("?"):
+            return "Asked you a question"
+    return ""
+
+
+def resume_command(s):
+    cd = f"cd {shlex.quote(s['cwd'])} && " if s["cwd"] and os.path.isdir(s["cwd"]) else ""
+    tool = {"claude": "claude --resume", "codex": "codex resume", "agy": "agy --conversation"}[s["tool"]]
+    return f"{cd}{tool} {shlex.quote(s['id'])}"
+
+
+def open_in_terminal(command):
+    script = 'tell application "Terminal"\nactivate\ndo script ' + json.dumps(command) + "\nend tell"
+    subprocess.run(["osascript", "-e", script], check=True)
+
+
+def open_in_app(s):
+    """Open the chat in its harness's desktop app. Returns False when the app
+    cannot show it (a Claude Code session started in a terminal)."""
+    if s["tool"] == "claude":
+        local_id = claude_desktop_id(s["id"])
+        if not local_id or not re.fullmatch(r"local_[A-Za-z0-9-]{1,64}", local_id):
+            return False
+        url = f"claude://code/continue?session={local_id}"
+        return subprocess.run(["open", url]).returncode == 0
+    if s["tool"] == "codex":
+        return subprocess.run(["open", f"codex://threads/{quote(s['id'])}"]).returncode == 0
+    # Antigravity has no link to one conversation: open its app on the chat's folder.
+    folder = [s["cwd"]] if s["cwd"] and os.path.isdir(s["cwd"]) else []
+    return subprocess.run(["open", "-a", "Antigravity", *folder]).returncode == 0
+
+
+def find(tool, sid):
+    return next((s for s in snapshot() if s["tool"] == tool and s["id"] == sid), None)
+
+
+def notify(title, message):
+    script = f"display notification {json.dumps(message)} with title {json.dumps(title)} sound name \"Glass\""
+    subprocess.run(["osascript", "-e", script], check=False)
+
+
+_open_prs = None  # the watcher's latest open_pull_requests(); None until its first pass
+
+
+_snapshot = None  # the watcher's latest all_sessions()
+
+
+def snapshot(refresh=False):
+    """Every chat as the watcher last saw it: pages read this instead of rescanning."""
+    global _snapshot
+    if refresh or _snapshot is None:
+        _snapshot = all_sessions()
+    return _snapshot
+
+
+PR_ALERTS = {"failing": "checks failing", "CHANGES_REQUESTED": "changes requested"}
+
+
+def notices(sessions, prs):
+    """What deserves a notification now: key -> (title, message). A key that
+    was not there on the last pass is announced once."""
+    found = {}
+    for s in sessions:
+        name = s["prompt"] or os.path.basename(s["cwd"])
+        # kind, the notice (empty: none), and what makes it new when it changes
+        for kind, reason, detail in (("wait", s["waiting"], s["waiting"]),
+                                     ("overlap", "Same files as another chat" if s["overlap"] else "", tuple(sorted(s["overlap"]))),
+                                     ("stalled", "Stalled" if s["stalled"] else "", ""),
+                                     ("review", "Ready for review" if s["review"] else "", s["review"])):
+            if reason:
+                found[(s["tool"], s["id"], kind, detail)] = (f"{HARNESSES[s['tool']]}: {reason}", name)
+    # Your pull requests: CI starts failing, or a reviewer asks for changes.
+    for pr, _chats in prs or []:
+        for state in (pr["checks"], pr["review"]):
+            if state in PR_ALERTS:
+                found[("pr", pr["repo"], pr["number"], state)] = (f"Pull request: {PR_ALERTS[state]}", f"{pr['repo']}#{pr['number']} {pr['title']}")
+    return found
+
+
+def watch_for_waiting(interval=5):
+    """Rescan the chats every few seconds and send a macOS notification when a
+    chat starts waiting for you, stalls, overlaps another chat or becomes ready
+    for review, or one of your pull requests starts failing or gets changes
+    requested. What is already so when this starts is not announced; nor is
+    what the first pull request lookup finds."""
+    seen, had_prs = None, False
+    while True:
+        try:
+            sessions = [s for s in snapshot(refresh=True) if not s["archived"]]
+            prs = _open_prs
+            now = notices(sessions, prs)
+            if seen is not None:
+                if prs is not None and not had_prs:
+                    seen |= {key for key in now if key[0] == "pr"}
+                for key in now.keys() - seen:
+                    notify(*now[key])
+            seen, had_prs = set(now), prs is not None
+        except Exception as error:  # keep watching whatever one pass hits
+            print("watch:", error)
+        time.sleep(interval)
+
+
+def watch_prs(interval=30):
+    """Keep your open pull requests fresh. Apart from the chat scan: a lookup
+    can take seconds and must not hold the chats up."""
+    global _open_prs
+    while True:
+        try:
+            _open_prs = open_pull_requests([s for s in snapshot() if not s["archived"]])
+        except Exception as error:
+            print("prs:", error)
+        time.sleep(interval)
+
+
+def chat_version(s):
+    """A digest of what a chat's page shows."""
+    return hashlib.sha1(json.dumps([s["messages"], s["waiting"], s["active"], s["question"], s["archived"]], default=str).encode()).hexdigest()[:16]
+
+
+def version():
+    """A digest of what the page shows, so an open page reloads only when it changes."""
+    shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"][:16], s["active"], s["waiting"], s["question"],
+              s["review"], s["stalled"], s["children"], s["archived"], sorted(s["overlap"]),
+              [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
+              [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
+    prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
+           for pr, chats in _open_prs or []] if _open_prs is not None else None
+    return hashlib.sha1(json.dumps([shown, prs], default=str).encode()).hexdigest()[:16]

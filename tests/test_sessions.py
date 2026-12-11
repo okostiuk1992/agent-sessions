@@ -7,7 +7,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import sessions as m  # noqa: E402
+import common, github, harness, repos, state, web  # noqa: E402
 
 
 TMP = tempfile.TemporaryDirectory()
@@ -41,7 +41,7 @@ def tool_result(call="t1"):
 
 class ClaudeTranscript(unittest.TestCase):
     def test_finished_turn_with_edit(self):
-        s = m.parse_claude(transcript([
+        s = harness.parse_claude(transcript([
             claude("user", "Fix the bug\nmore detail"),
             claude("assistant", [tool_use("Edit", file_path="/work/a.py")], "tool_use", "2026-12-10T10:00:05Z"),
             claude("user", tool_result()),
@@ -50,41 +50,41 @@ class ClaudeTranscript(unittest.TestCase):
         self.assertFalse(s["turn_open"])
         self.assertEqual(s["pending"], [])
         self.assertIn("/work/a.py", s["edited"])
-        self.assertEqual(m._title(s["messages"][0][1]), "Fix the bug")
+        self.assertEqual(harness._title(s["messages"][0][1]), "Fix the bug")
         s["ts"] = time.time() - 3600
-        self.assertTrue(m.finished_with_edits(s, time.time()).startswith("Finished: 1 file"))
+        self.assertTrue(state.finished_with_edits(s, time.time()).startswith("Finished: 1 file"))
 
     def test_open_question_tool_is_waiting(self):
-        s = m.parse_claude(transcript([
+        s = harness.parse_claude(transcript([
             claude("user", "Plan it"),
             claude("assistant", [tool_use("AskUserQuestion", questions=[])], "tool_use"),
         ]))
-        self.assertEqual(m.waiting_reason(s, time.time()), "Asked you a question")
+        self.assertEqual(state.waiting_reason(s, time.time()), "Asked you a question")
 
     def test_wrap_up_ask_waits_until_you_answer(self):
         lines = [claude("user", "Go"), claude("assistant", [tool_use("mcp__ccd_turn__wrap_up", ask="Push it?")], "tool_use"),
                  claude("user", tool_result()), claude("assistant", [{"type": "text", "text": "Ok"}], "end_turn")]
-        self.assertEqual(m.waiting_reason(m.parse_claude(transcript(lines)), time.time()), "Push it?")
-        s = m.parse_claude(transcript(lines + [claude("user", "yes")]))
-        self.assertEqual(m.waiting_reason(s, time.time()), "")
+        self.assertEqual(state.waiting_reason(harness.parse_claude(transcript(lines)), time.time()), "Push it?")
+        s = harness.parse_claude(transcript(lines + [claude("user", "yes")]))
+        self.assertEqual(state.waiting_reason(s, time.time()), "")
 
     def test_last_line_question(self):
-        s = m.parse_claude(transcript([
+        s = harness.parse_claude(transcript([
             claude("user", "Check"),
             claude("assistant", [{"type": "text", "text": "Found it.\nShall I fix it?"}], "end_turn"),
         ]))
-        self.assertEqual(m.waiting_reason(s, time.time()), "Asked you a question")
+        self.assertEqual(state.waiting_reason(s, time.time()), "Asked you a question")
 
     def test_app_added_text_is_a_note_not_your_prompt(self):
         hook = {**claude("user", "Stop hook feedback:\nrun tests"), "isMeta": True}
-        s = m.parse_claude(transcript([claude("user", "Fix it"), hook]))
+        s = harness.parse_claude(transcript([claude("user", "Fix it"), hook]))
         self.assertEqual([r for r, _, _ in s["messages"]], ["user", "note"])
 
     def test_codex_request_after_attached_files(self):
-        self.assertEqual(m._title("# Files mentioned by the user:\n## a.png: /x\n## My request:\nFix the header"), "Fix the header")
+        self.assertEqual(harness._title("# Files mentioned by the user:\n## a.png: /x\n## My request:\nFix the header"), "Fix the header")
 
     def test_sub_agent_call_is_not_pending(self):
-        s = m.parse_claude(transcript([claude("user", "Go"), claude("assistant", [tool_use("Agent")], "tool_use")]))
+        s = harness.parse_claude(transcript([claude("user", "Go"), claude("assistant", [tool_use("Agent")], "tool_use")]))
         self.assertEqual(s["pending"], [])
 
 
@@ -94,7 +94,7 @@ def codex(kind, ts="2026-12-10T10:00:00Z", **payload):
 
 class CodexTranscript(unittest.TestCase):
     def test_patch_edit_and_finished_turn(self):
-        s = m.parse_codex(transcript([
+        s = harness.parse_codex(transcript([
             codex("session_meta", id="c1", cwd="/work", git={"branch": "main"}),
             codex("event_msg", type="task_started"),
             codex("response_item", type="message", role="user", content=[{"type": "input_text", "text": "Fix it"}]),
@@ -109,32 +109,32 @@ class CodexTranscript(unittest.TestCase):
         self.assertEqual(s["pending"], [])
 
     def test_sub_agent_thread_is_skipped(self):
-        self.assertIsNone(m.parse_codex(transcript([codex("session_meta", id="c2", parent_thread_id="c1")])))
+        self.assertIsNone(harness.parse_codex(transcript([codex("session_meta", id="c2", parent_thread_id="c1")])))
 
 
 class Overlaps(unittest.TestCase):
     def test_same_title_chats_stay_apart(self):
         chats = [{"tool": "claude", "id": i, "title": "First", "prompt": "Same", "archived": False} for i in "abc"]
         edits = {"a": {"/r/x.py": 1}, "b": {"/r/x.py": 2}, "c": {"/r/x.py": 3}}
-        old = m.outstanding_edits
-        m.outstanding_edits = lambda s: edits[s["id"]]
-        self.addCleanup(setattr, m, "outstanding_edits", old)
-        m.mark_overlaps(chats)
+        old = repos.outstanding_edits
+        repos.outstanding_edits = lambda s: edits[s["id"]]
+        self.addCleanup(setattr, repos, "outstanding_edits", old)
+        repos.mark_overlaps(chats)
         self.assertEqual(sorted(chats[0]["overlap"]), ["claude:b", "claude:c"])
         self.assertEqual(chats[0]["overlap"]["claude:b"], {"title": "Same", "files": ["/r/x.py"]})
 
     def test_forked_copy_of_one_edit_is_not_an_overlap(self):
         chats = [{"tool": "claude", "id": i, "title": i, "prompt": i, "archived": False} for i in "ab"]
-        old = m.outstanding_edits
-        m.outstanding_edits = lambda s: {"/r/x.py": 5}
-        self.addCleanup(setattr, m, "outstanding_edits", old)
-        m.mark_overlaps(chats)
+        old = repos.outstanding_edits
+        repos.outstanding_edits = lambda s: {"/r/x.py": 5}
+        self.addCleanup(setattr, repos, "outstanding_edits", old)
+        repos.mark_overlaps(chats)
         self.assertEqual(chats[0]["overlap"], {})
 
 
 class Markdown(unittest.TestCase):
     def test_blocks(self):
-        out = m.markdown("## Head\nline one\nline two\n\n- a\n  1. b\n\n```\n<x>\n```\n| A | B |\n|---|:-:|\n| 1 | 2 |")
+        out = web.markdown("## Head\nline one\nline two\n\n- a\n  1. b\n\n```\n<x>\n```\n| A | B |\n|---|:-:|\n| 1 | 2 |")
         self.assertIn("<h4>Head</h4><p>line one<br>line two</p>", out)
         self.assertIn("<span class=mk>•</span><span>a</span>", out)
         self.assertIn("margin-left:14px'><span class=mk>1.</span>", out)
@@ -142,41 +142,41 @@ class Markdown(unittest.TestCase):
         self.assertIn("<th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td>", out)
 
     def test_inline(self):
-        self.assertEqual(m._inline("**Cache `a*b`** *now* [f](f.py:3)"), "<b>Cache <code>a*b</code></b> <i>now</i> <u>f</u>")
-        self.assertEqual(m._inline("<script>"), "&lt;script&gt;")
+        self.assertEqual(web._inline("**Cache `a*b`** *now* [f](f.py:3)"), "<b>Cache <code>a*b</code></b> <i>now</i> <u>f</u>")
+        self.assertEqual(web._inline("<script>"), "&lt;script&gt;")
 
     def test_link_cannot_leave_its_attribute(self):
-        self.assertNotIn("'onmouseover", m._inline("https://x.com/a'onmouseover='alert(1)"))
+        self.assertNotIn("'onmouseover", web._inline("https://x.com/a'onmouseover='alert(1)"))
 
     def test_page_shows_newest_turn_first(self):
         s = {"tool": "claude", "id": "x", "title": "t", "models": [], "cwd": "", "archived": False,
              "waiting": "", "active": False, "question": "",
              "messages": [("user", "alpha", ""), ("assistant", "one", ""), ("user", "bravo", ""), ("assistant", "two", "")]}
-        page = m.session_page(s)
+        page = web.session_page(s)
         self.assertLess(page.index("bravo"), page.index("alpha"))
         self.assertLess(page.index("bravo"), page.index("two"))
-        self.assertIn(f"data-version='{m.chat_version(s)}'", page)
+        self.assertIn(f"data-version='{state.chat_version(s)}'", page)
         s["messages"].append(("assistant", "three", ""))
-        self.assertNotEqual(m.chat_version(s), m.chat_version({**s, "messages": s["messages"][:-1]}))
+        self.assertNotEqual(state.chat_version(s), state.chat_version({**s, "messages": s["messages"][:-1]}))
 
 
 class Projects(unittest.TestCase):
     def test_labels_tell_same_names_apart(self):
-        self.assertEqual(m.project_labels(["~/work/api", "~/home/api", "~/x/web"]),
+        self.assertEqual(web.project_labels(["~/work/api", "~/home/api", "~/x/web"]),
                          {"~/work/api": "api (work)", "~/home/api": "api (home)", "~/x/web": "web"})
 
     def test_remote_urls_name_their_repository(self):
         remotes = ("origin\thttps://github.com/a/b.git (fetch)\nwork\tgit@github.com-work:Org/Repo (push)\n"
                    "x\tssh://git@github.com/e/f.git/ (push)\ny\tgit@gitlab.com:g/h.git (push)\n")
-        self.assertEqual(m.REMOTE_REPO.findall(remotes), ["a/b", "Org/Repo", "e/f"])
+        self.assertEqual(repos.REMOTE_REPO.findall(remotes), ["a/b", "Org/Repo", "e/f"])
 
     def test_every_tab_says_what_a_project_filter_hid(self):
-        self.assertEqual(set(m.EMPTY_FILTERED), {"active", "prs", "archived", *m.LISTS})
+        self.assertEqual(set(web.EMPTY_FILTERED), {"active", "prs", "archived", *web.LISTS})
 
     def test_html_leads_with_the_name(self):
-        out = m.project_html("~/code/<app>")
+        out = web.project_html("~/code/<app>")
         self.assertIn("<b class=pname>&lt;app&gt;</b> <span class=muted>~/code</span>", out)
-        self.assertEqual(out, m.project_html("~/code/<app>"))  # same colour every time
+        self.assertEqual(out, web.project_html("~/code/<app>"))  # same colour every time
 
 
 class SideSessions(unittest.TestCase):
@@ -184,26 +184,26 @@ class SideSessions(unittest.TestCase):
         parent = {"tool": "claude", "id": "p", "active": False, "review": "Ready"}
         child = {"tool": "claude", "id": "c", "active": True, "review": ""}
         records = {"p": {"sessionId": "local_p"}, "c": {"sessionId": "local_c", "spawnedFrom": {"sessionId": "local_p"}}}
-        m.hold_for_side_sessions([parent, child], records)
+        state.hold_for_side_sessions([parent, child], records)
         self.assertEqual((parent["children"], parent["review"]), (1, ""))
         parent["review"], child["active"] = "Ready", False
-        m.hold_for_side_sessions([parent, child], records)
+        state.hold_for_side_sessions([parent, child], records)
         self.assertEqual((parent["children"], parent["review"]), (0, "Ready"))
 
     def test_running_sub_agent_holds_review(self):
         s = {"tool": "codex", "id": "x", "active": False, "review": "Finished: 2 files changed",
              "agents": [{"name": "Zeno", "task": "", "running": True, "at": 0}]}
-        m.hold_for_side_sessions([s], {})
+        state.hold_for_side_sessions([s], {})
         self.assertEqual(s["review"], "")
 
 
 class SubAgents(unittest.TestCase):
     def test_codex_spawned_agent_is_kept_guardian_check_is_not(self):
         meta = {"id": "k", "cwd": "/w", "parent_thread_id": "p"}
-        spawned = m.parse_codex(transcript([codex("session_meta", **meta, thread_source="subagent", agent_nickname="Zeno",
+        spawned = harness.parse_codex(transcript([codex("session_meta", **meta, thread_source="subagent", agent_nickname="Zeno",
                                                   agent_role="reviewer", agent_path="/root/review_fix")]))
         self.assertEqual((spawned["parent"], spawned["agent"], spawned["task"]), ("p", "Zeno · reviewer", "review fix"))
-        self.assertIsNone(m.parse_codex(transcript([codex("session_meta", **meta, thread_source="guardian_review")])))
+        self.assertIsNone(harness.parse_codex(transcript([codex("session_meta", **meta, thread_source="guardian_review")])))
 
     def test_children_listed_under_parent_newest_first(self):
         now = time.time()
@@ -211,7 +211,7 @@ class SubAgents(unittest.TestCase):
         kids = [{"parent": "p", "agent": "A", "task": "one", "ts": now - 50, "turn_open": False},
                 {"parent": "p", "agent": "B", "task": "two", "ts": now - 5, "turn_open": True, "mtime": now - 5},
                 {"parent": "gone", "agent": "C", "task": "", "ts": now, "turn_open": False}]
-        m.attach_agents([parent], kids, now)
+        state.attach_agents([parent], kids, now)
         self.assertEqual([(a["name"], a["running"]) for a in parent["agents"]], [("B", True), ("A", False)])
 
 
@@ -219,12 +219,12 @@ class Checks(unittest.TestCase):
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}
         new = {**old, "conclusion": "SUCCESS", "startedAt": "2"}
-        self.assertEqual(m._checks([new, old]), "passing")
+        self.assertEqual(github._checks([new, old]), "passing")
 
     def test_states(self):
-        self.assertEqual(m._checks([{"name": "a", "status": "IN_PROGRESS"}]), "pending")
-        self.assertEqual(m._checks([{"context": "ci", "state": "ERROR"}]), "failing")
-        self.assertEqual(m._checks([]), "")
+        self.assertEqual(github._checks([{"name": "a", "status": "IN_PROGRESS"}]), "pending")
+        self.assertEqual(github._checks([{"context": "ci", "state": "ERROR"}]), "failing")
+        self.assertEqual(github._checks([]), "")
 
 
 def varint(n):
@@ -249,19 +249,19 @@ class AntigravitySummary(unittest.TestCase):
         return pb(8, pb(1, step) + b"\x10\x9e\x02")
 
     def test_step_waiting_for_approval(self):
-        self.assertEqual(m.approval_request(pb(1, b"x") + b"\x10\x9f\x02" + self.step(b"ask")),
+        self.assertEqual(harness.approval_request(pb(1, b"x") + b"\x10\x9f\x02" + self.step(b"ask")),
                          "run_command make test\nIt stops a running dev server.")
 
     def test_mcp_tool_step(self):
         arg = lambda k, v: pb(1, pb(1, k) + pb(2, v))
         step = (pb(5, pb(4, pb(1, b"call_2") + pb(2, b"call_mcp_tool")) + b"\xb0\x02\x03")
                 + pb(140, arg(b"Arguments", b'{"value":"x"}') + arg(b"ServerName", b"devtools") + arg(b"ToolName", b"fill")))
-        self.assertEqual(m.approval_request(pb(8, pb(1, step))), 'call_mcp_tool devtools/fill\n{"value":"x"}')
+        self.assertEqual(harness.approval_request(pb(8, pb(1, step))), 'call_mcp_tool devtools/fill\n{"value":"x"}')
 
     def test_no_pending_step(self):
-        self.assertEqual(m.approval_request(pb(1, b"x") + b"\x10\x9f\x02"), "")
-        self.assertEqual(m.approval_request(None), "")
-        self.assertEqual(m.approval_request(b"\x0a\x05ab"), "")  # cut short
+        self.assertEqual(harness.approval_request(pb(1, b"x") + b"\x10\x9f\x02"), "")
+        self.assertEqual(harness.approval_request(None), "")
+        self.assertEqual(harness.approval_request(b"\x0a\x05ab"), "")  # cut short
 
 
 class Questions(unittest.TestCase):
@@ -269,56 +269,56 @@ class Questions(unittest.TestCase):
                           "options": [{"label": "api", "description": "Python"}, {"label": "web"}]}]}
 
     def test_question_tool_text(self):
-        self.assertEqual(m.question_text(self.ASK), "Which repo?\n  • api: Python\n  • web")
-        self.assertEqual(m.question_text(json.dumps(self.ASK)), m.question_text(self.ASK))  # Codex passes JSON text
-        self.assertTrue(m.question_text({"plan": "1. Do it"}).endswith("1. Do it"))
+        self.assertEqual(harness.question_text(self.ASK), "Which repo?\n  • api: Python\n  • web")
+        self.assertEqual(harness.question_text(json.dumps(self.ASK)), harness.question_text(self.ASK))  # Codex passes JSON text
+        self.assertTrue(harness.question_text({"plan": "1. Do it"}).endswith("1. Do it"))
 
     def test_unanswered_question_until_answered(self):
         lines = [claude("user", "Go"), claude("assistant", [tool_use("AskUserQuestion", **self.ASK)], "tool_use")]
-        self.assertTrue(m.parse_claude(transcript(lines))["question"].startswith("Which repo?"))
-        self.assertEqual(m.parse_claude(transcript(lines + [claude("user", tool_result())]))["question"], "")
+        self.assertTrue(harness.parse_claude(transcript(lines))["question"].startswith("Which repo?"))
+        self.assertEqual(harness.parse_claude(transcript(lines + [claude("user", tool_result())]))["question"], "")
 
     def test_last_paragraph_when_no_question_tool(self):
         s = {"waiting": "Asked you a question", "question": "",
              "messages": [("assistant", "Found two bugs.\n\nFix both now, or only the first?", "")]}
-        self.assertEqual(m.waiting_question(s), "Fix both now, or only the first?")
-        self.assertEqual(m.waiting_question({**s, "waiting": "Fix both now, or only the first?"}), "")  # same as the reason
-        self.assertEqual(m.waiting_question({**s, "waiting": ""}), "")
+        self.assertEqual(state.waiting_question(s), "Fix both now, or only the first?")
+        self.assertEqual(state.waiting_question({**s, "waiting": "Fix both now, or only the first?"}), "")  # same as the reason
+        self.assertEqual(state.waiting_question({**s, "waiting": ""}), "")
 
 
 class Archive(unittest.TestCase):
     def setUp(self):
-        self.old = m.HIDDEN_FILE
-        m.HIDDEN_FILE = os.path.join(TMP.name, "archived.json")
-        self.addCleanup(setattr, m, "HIDDEN_FILE", self.old)
+        self.old = state.HIDDEN_FILE
+        state.HIDDEN_FILE = os.path.join(TMP.name, "archived.json")
+        self.addCleanup(setattr, state, "HIDDEN_FILE", self.old)
 
     def test_old_list_file_still_reads(self):
-        with open(m.HIDDEN_FILE, "w") as f:
+        with open(state.HIDDEN_FILE, "w") as f:
             json.dump(["claude:a"], f)
-        self.assertEqual(m.hidden(), {"claude:a": 0})
-        self.assertEqual(m.prune_hidden(m.hidden(), {"claude:a"}), {"claude:a": 0})  # still on the page: kept
+        self.assertEqual(state.hidden(), {"claude:a": 0})
+        self.assertEqual(state.prune_hidden(state.hidden(), {"claude:a"}), {"claude:a": 0})  # still on the page: kept
 
     def test_prune_drops_only_old_and_gone(self):
-        day = time.time() - m.RECENT - 60
+        day = time.time() - common.RECENT - 60
         keys = {"claude:old-gone": day, "claude:old-here": day, "claude:new": time.time()}
-        kept = m.prune_hidden(keys, {"claude:old-here"})
+        kept = state.prune_hidden(keys, {"claude:old-here"})
         self.assertEqual(sorted(kept), ["claude:new", "claude:old-here"])
-        self.assertEqual(sorted(m.hidden()), ["claude:new", "claude:old-here"])
+        self.assertEqual(sorted(state.hidden()), ["claude:new", "claude:old-here"])
 
 
 class Notices(unittest.TestCase):
     def test_pull_request_alerts(self):
         pr = {"repo": "o/r", "number": 7, "title": "Fix", "checks": "failing", "review": "CHANGES_REQUESTED"}
-        found = m.notices([], [(pr, [])])
+        found = state.notices([], [(pr, [])])
         self.assertEqual(found[("pr", "o/r", 7, "failing")], ("Pull request: checks failing", "o/r#7 Fix"))
         self.assertIn(("pr", "o/r", 7, "CHANGES_REQUESTED"), found)
-        self.assertEqual(m.notices([], [({**pr, "checks": "passing", "review": "APPROVED"}, [])]), {})
-        self.assertEqual(m.notices([], None), {})
+        self.assertEqual(state.notices([], [({**pr, "checks": "passing", "review": "APPROVED"}, [])]), {})
+        self.assertEqual(state.notices([], None), {})
 
     def test_chat_notices(self):
         s = {"tool": "codex", "id": "c1", "title": "First", "prompt": "T", "cwd": "/w", "waiting": "Asked you a question",
              "overlap": {}, "stalled": False, "review": ""}
-        self.assertEqual(list(m.notices([s], []).values()), [("Codex: Asked you a question", "T")])
+        self.assertEqual(list(state.notices([s], []).values()), [("Codex: Asked you a question", "T")])
 
 
 if __name__ == "__main__":

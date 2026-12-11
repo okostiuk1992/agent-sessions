@@ -1,0 +1,456 @@
+"""The pages: chat lists, pull requests and one chat's history, and the HTTP handler that serves them."""
+import html
+import json
+import re
+import os
+import zlib
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler
+from urllib.parse import parse_qs, unquote, urlparse
+
+from common import HOME, PORT, _epoch
+from harness import _title
+from repos import github_repos, main_repo, repo_state
+import state
+from state import archive, chat_version, find, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
+
+
+# --- Pages ----------------------------------------------------------------
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+
+with open(os.path.join(STATIC, "style.css")) as _f:
+    CSS = _f.read()
+
+
+with open(os.path.join(STATIC, "page.js")) as _f:
+    JS = _f.read()
+
+
+with open(os.path.join(STATIC, "chat.js")) as _f:
+    CHAT_JS = f"<script>{_f.read()}</script>"
+
+
+with open(os.path.join(STATIC, "collapse.js")) as _f:
+    COLLAPSE = "<button id=collapse type=button class=alt></button>", f"<script>{_f.read()}</script>"  # button, script
+
+
+def page(title, body):
+    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{body}</main></body></html>"
+
+
+ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on this page (Claude Code has no archive command)",
+                "agy": "Hide on this page (Antigravity has no archive command)"}
+
+
+APP_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
+
+
+def open_form(s):
+    hidden = (f"<input type=hidden name=tool value={html.escape(s['tool'])}>"
+              f"<input type=hidden name=id value='{html.escape(s['id'])}'>")
+    return (f"<form method=post action=/open class=open>{hidden}"
+            f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
+            f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
+            + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
+               f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>Archive</button>")
+            + "</form>")
+
+
+def _work_badge(w):
+    """A label for one repository's uncommitted and unpushed files, listing them on hover."""
+    parts = []
+    if w["dirty"]:
+        parts.append(f"{len(w['dirty'])} uncommitted")
+    if w["unpushed"]:
+        parts.append(f"{len(w['unpushed'])} not pushed")
+    files = "\n".join([*(f"uncommitted: {f}" for f in w["dirty"]), *(f"not pushed: {f}" for f in w["unpushed"])])
+    where = f"{os.path.basename(w['root'])}{' @ ' + w['branch'] if w['branch'] else ''}"
+    return f"<span class=work title='{html.escape(files, quote=True)}'>{html.escape(where)}: {', '.join(parts)}</span>"
+
+
+def _agents_html(agents, shown=5):
+    """A chat's sub-agents, newest first, the running ones marked."""
+    lines = "".join(f"<div class=agent><span class='adot{' run' if a['running'] else ''}' title='{'Running' if a['running'] else 'Finished'}'></span>"
+                    f"<b>{html.escape(a['name'])}</b> {html.escape(a['task'])} <span class=muted>{datetime.fromtimestamp(a['at']):%H:%M}</span></div>"
+                    for a in agents[:shown])
+    if len(agents) > shown:
+        lines += f"<div class='agent muted'>+{len(agents) - shown} earlier</div>"
+    return f"<div class=agents>{lines}</div>" if lines else ""
+
+
+def _rows(sessions, in_project=False, group=""):
+    """Table rows. Under a project heading the folder is not repeated, and a
+    group's own state (such as Ready for review) is not repeated on each row."""
+    rows = []
+    for s in sessions:
+        project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
+        when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
+        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
+        first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
+        dot = "<span class=live title='Active now'></span>" if s["active"] else ""
+        # How long it has waited: the page's script counts from its last activity and keeps it current.
+        wait = f"<span class=wait>{html.escape(s['waiting'])}<span class=since data-t={int(s['ts'])}></span></span>" if s["waiting"] else ""
+        if s["children"]:
+            wait += f"<span class=kids>{s['children']} side session{'s' if s['children'] != 1 else ''} working</span>"
+        if s["stalled"] and group != "stalled":
+            wait += "<span class=stall title='The turn never finished and nothing has been written for 10 minutes'>Stalled</span>"
+        if s["review"] and group != "review":
+            wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
+        question = (f"<div class=question title='{html.escape(s['question'], quote=True)}'>{html.escape(s['question'])}</div>"
+                    if s["waiting"] and s["question"] else "")
+        labels = "".join(_work_badge(w) for w in s["work"])
+        if s["overlap"]:
+            files = {f for o in s["overlap"].values() for f in o["files"]}
+            names = ", ".join(o["title"][:40] for o in s["overlap"].values())
+            hover = "\n".join(f"{o['title']}: {f}" for o in s["overlap"].values() for f in o["files"])
+            labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
+                       f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
+        labels = f"<div class=labels>{labels}</div>" if labels else ""
+        labels += _agents_html(s["agents"])
+        rows.append(
+            f"<tr data-search='{search}'>"
+            f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
+            f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
+            f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
+            f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
+    return "".join(rows)
+
+
+TABLE_HEAD = "<thead><tr><th>Prompt</th><th>Harness · model</th><th>Last active</th><th></th></tr></thead>"
+
+
+_labels = {}  # project -> its short name, set from every project on the page
+
+
+def project_labels(projects):
+    """Each project's folder name; when two share one, the parent folder
+    tells them apart: "api (work)"."""
+    names = {}
+    for p in projects:
+        names.setdefault(os.path.basename(p) or p, []).append(p)
+    return {p: name if len(same) == 1 else f"{name} ({os.path.basename(os.path.dirname(p))})"
+            for name, same in names.items() for p in same}
+
+
+def project_html(p, parent=True):
+    """A project's coloured dot and name, its parent folder after it in grey."""
+    hue = zlib.crc32(p.encode()) % 360
+    folder = f" <span class=muted>{html.escape(os.path.dirname(p))}</span>" if parent and "/" in p else ""
+    return (f"<span class=pdot style='--c:hsl({hue} 65% 62%)'></span>"
+            f"<b class=pname>{html.escape(_labels.get(p) or os.path.basename(p) or p)}</b>{folder}")
+
+
+def project_of(s):
+    """The chat's project: its folder's git repository, else the folder itself."""
+    if not s["cwd"]:
+        return "(no folder)"
+    state = repo_state(s["cwd"])
+    return main_repo(state["root"]) if state else s["cwd"].replace(HOME, "~")
+
+
+def _project_section(key, name, count, table):
+    """A project's collapsible heading over its table."""
+    return (f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
+            f"<summary><h3>{project_html(name)} <span class=count>{count}</span></h3></summary>{table}</details>")
+
+
+def _group(title, sessions, key, projects_of=None, heading=True):
+    """A collapsible group. With projects_of, rows are split under project
+    headings; a chat listed under several projects appears under each."""
+    if not sessions:
+        return ""
+    # Newest activity first; chats waiting for you longest-waiting first, since their last activity.
+    oldest_first = key == "waiting"
+    sessions = sorted(sessions, key=lambda c: c["ts"], reverse=not oldest_first)
+    if projects_of:
+        projects = {}
+        for s in sessions:
+            for name in projects_of(s):
+                projects.setdefault(name, []).append(s)
+        projects = dict(sorted(projects.items(), key=lambda item: item[1][0]["ts"], reverse=not oldest_first))
+        body = "".join(_project_section(key, name, len(items), f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table>")
+                       for name, items in projects.items())
+    else:
+        body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
+    if not heading:  # a tab of its own already names the group
+        return body
+    return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
+
+
+PR_REVIEW = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "REVIEW_REQUIRED": "review required"}
+
+
+def _pr_table(prs):
+    if prs is None:
+        return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
+    if not prs:
+        return "<p class=muted>You have no open pull requests.</p>"
+    # Latest activity first, a chat's or the pull request's own, for repositories, rows and chats.
+    latest = lambda item: max([_epoch(item[0]["updated"]) or 0, *(c["ts"] for c in item[1])])
+    groups = {}  # "owner/repo" -> its rows
+    for pr, chats in sorted(prs, key=latest, reverse=True):
+        chats = sorted(chats, key=lambda c: c["ts"], reverse=True)
+        links = "".join(f"<div class=title><span class='tag {c['tool']}'>{c['tool']}</span> "
+                        f"<a href='/s?tool={c['tool']}&id={html.escape(c['id'])}'>{html.escape(c['prompt'] or '(no prompt)')}</a></div>" for c in chats)
+        links = links or "<span class=muted>No chat in the last 24 hours</span>"
+        chat_time = f"<div><span>chat</span> {_local_time(chats[0]['updated'], '%m-%d %H:%M')}</div>" if chats else ""
+        search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["prompt"] for c in chats)]).lower(), quote=True)
+        draft = " <span class=tag>draft</span>" if pr["draft"] else ""
+        state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
+        state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
+        row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
+               f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
+               f"<td>{links}</td><td class='muted times'>{chat_time}"
+               f"<div><span>PR</span> {_local_time(pr['updated'], '%m-%d %H:%M')}</div></td></tr>")
+        groups.setdefault(pr["repo"], []).append(row)
+    head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Last chat · PR updated</th></tr></thead>"
+    return "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
+                   for p, rows in groups.items())
+
+
+def projects_of_chat(s):
+    """Every project a chat belongs to: its folder's, and any it left unpushed work in."""
+    return {project_of(s), *(main_repo(w["root"]) for w in s["work"])}
+
+
+def by_project(s):
+    return [project_of(s)]
+
+
+# Tabs that list the chats one test picks: label, the test, project headings (or a flat list), text when empty.
+LISTS = {
+    "all": ("All", lambda s: True, None, "No chats in the last 24 hours."),
+    "waiting": ("Waiting", lambda s: s["waiting"], by_project, "No chat is waiting for you."),
+    "review": ("Ready for review", lambda s: s["review"], by_project,
+               "No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at."),
+    "work": ("Not pushed", lambda s: s["work"], lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])),
+             "No chat has uncommitted or unpushed work."),
+}
+
+
+EMPTY_FILTERED = {"active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+                  "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
+
+
+def index_page(group, project=""):
+    everything = snapshot()
+    latest = {}  # project -> its newest chat activity
+    for s in everything:
+        for name in projects_of_chat(s):
+            latest[name] = max(latest.get(name, 0), s["ts"])
+    all_projects = sorted(latest, key=latest.get, reverse=True)
+    _labels.update(project_labels(all_projects))
+    if project not in all_projects:
+        project = ""
+    if project:  # the header's project filter applies to every tab
+        everything = [s for s in everything if project in projects_of_chat(s)]
+    sessions = [s for s in everything if not s["archived"]]
+    archived = [s for s in everything if s["archived"]]
+    prs = state._open_prs  # read live: the pull request thread replaces it
+    prs = prs if prs is None or not project else \
+        [(pr, chats) for pr, chats in prs if pr["repo"].lower() in github_repos(project)
+         or any(project in projects_of_chat(c) for c in chats)]
+    if group not in ("active", "prs", "archived", *LISTS):
+        group = "active"
+    tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"] or s["stalled"]) for s in sessions))]
+    tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
+    tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
+    if archived or group == "archived":
+        tabs.append(("archived", "Archived", len(archived)))
+    # Waiting and Ready for review stand out with a coloured badge while they hold chats.
+    count = lambda k, n: f"<span class='badge b-{k}'>{n}</span>" if k in ("waiting", "review") and n else f"<span class=muted>{n}</span>"
+    nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} {count(k, n)}</a>" for k, label, n in tabs)
+    if group == "active":
+        groups = (_group("Waiting for you", [s for s in sessions if s["waiting"]], "waiting")
+                  + _group("Stalled", [s for s in sessions if s["stalled"]], "stalled")
+                  + _group("Active", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=by_project, heading=False)
+                  or "<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under All.</p>")
+    elif group == "prs":
+        groups = _pr_table(prs)
+    elif group == "archived":
+        groups = _group("Archived", archived, "archived", heading=False)
+    else:
+        label, pick, projects_of, empty = LISTS[group]
+        groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"
+    # Nothing here under a project filter: say so, with a way back to every project.
+    if project and (not groups or groups.startswith("<p class=muted>")) and not (group == "prs" and prs is None):
+        groups = (f"<p class=empty>No {EMPTY_FILTERED[group]} for {project_html(project, parent=False)}."
+                  f" <a href=# data-reset>Show all projects</a></p>")
+    # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
+    shown_projects = [n for i, n in enumerate(all_projects) if i < 5 or n == project]
+    option = lambda name: f"<option value='{html.escape(name, quote=True)}'{' selected' if name == project else ''}>{html.escape(_labels[name])}</option>"
+    options = "".join(option(n) for n in shown_projects)
+    more = [(n, _labels[n]) for n in all_projects if n not in shown_projects]
+    if more:
+        options += f"<option value=__more>More projects… ({len(more)})</option>"
+    picker = (f"<select id=proj title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
+              f"<option value=''>All projects</option>{options}</select>")
+    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{picker}</header>
+<nav class=tabs data-version='{version()}'>{nav}</nav>
+<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus>{COLLAPSE[0]}</div>
+{groups}
+<script>{JS}</script>{COLLAPSE[1]}"""
+    return page("Agent sessions", body)
+
+
+LIST_ITEM = re.compile(r"(\s*)([-*+]|\d+[.)])\s+(.*)")
+
+
+def _inline(text):
+    """Escaped text with Markdown `code`, **bold**, *italic* and links."""
+    codes = []
+
+    def keep(m):  # code is set aside so nothing else changes it
+        codes.append(f"<code>{html.escape(m[1])}</code>")
+        return f"\0{len(codes) - 1}\0"
+
+    text = html.escape(re.sub(r"`([^`\n]+)`", keep, text))  # quotes too: URLs below land in href='...'
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+    text = re.sub(r"(?<![\w*])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\w*])", r"<i>\1</i>", text)
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<a href='\2' target=_blank>\1</a>", text)
+    text = re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"<u>\1</u>", text)  # a link to a local file: its name
+    text = re.sub(r"(?<!['>])\bhttps?://[^\s<]+[^\s<.,:;)\]]", lambda m: f"<a href='{m[0]}' target=_blank>{m[0]}</a>", text)
+    return re.sub(r"\0(\d+)\0", lambda m: codes[int(m[1])], text)
+
+
+def markdown(text):
+    """The Markdown agents write, as HTML: code blocks, headings, tables,
+    lists, quotes and paragraphs. Line breaks inside a paragraph are kept."""
+    lines, out, para, i = text.split("\n"), [], [], 0
+
+    def flush():
+        if para:
+            out.append("<p>" + "<br>".join(_inline(line) for line in para) + "</p>")
+            para.clear()
+
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        heading = re.match(r"(#{1,6})\s+(.*)", stripped)
+        item = LIST_ITEM.match(line)
+        if stripped.startswith("```"):
+            flush()
+            end = next((j for j in range(i + 1, len(lines)) if lines[j].strip().startswith("```")), len(lines))
+            out.append(f"<pre><code>{html.escape(chr(10).join(lines[i + 1:end]))}</code></pre>")
+            i = end + 1
+        elif not stripped:
+            flush()
+            i += 1
+        elif heading:
+            flush()
+            out.append(f"<h4>{_inline(heading[2])}</h4>")
+            i += 1
+        elif stripped.startswith("|") and i + 1 < len(lines) and re.fullmatch(r"\|?[\s:|-]*-{3,}[\s:|-]*", lines[i + 1].strip()):
+            flush()
+            end = next((j for j in range(i, len(lines)) if not lines[j].strip().startswith("|")), len(lines))
+            cells = lambda row: [c.strip() for c in row.strip().strip("|").split("|")]
+            head = "".join(f"<th>{_inline(c)}</th>" for c in cells(line))
+            body = "".join("<tr>" + "".join(f"<td>{_inline(c)}</td>" for c in cells(row)) + "</tr>" for row in lines[i + 2:end])
+            out.append(f"<table class=md><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>")
+            i = end
+        elif item:
+            flush()
+            # Keep the author's own numbering; nested items by their indent.
+            marker = "•" if item[2] in "-*+" else item[2]
+            out.append(f"<div class=li style='margin-left:{len(item[1]) * 7}px'><span class=mk>{html.escape(marker)}</span><span>{_inline(item[3])}</span></div>")
+            i += 1
+        elif stripped.startswith(">"):
+            flush()
+            out.append(f"<blockquote>{_inline(stripped.lstrip('> '))}</blockquote>")
+            i += 1
+        else:
+            para.append(line)
+            i += 1
+    flush()
+    return "".join(out)
+
+
+def _local_time(stamp, form="%b %-d, %H:%M"):
+    """An ISO timestamp in this Mac's time zone, or "" when there is none."""
+    at = _epoch(stamp)
+    return datetime.fromtimestamp(at).strftime(form) if at else ""
+
+
+def session_page(s, open_turns=3):
+    """The chat as turns, newest first: your message, then the agent's
+    replies in order. The newest few are open; the rest show the prompt."""
+    turns = []
+    for role, text, stamp in s["messages"]:
+        if role == "user" or not turns:
+            turns.append([])
+        turns[-1].append((role, text, stamp))
+    blocks = []
+    for n, turn in enumerate(reversed(turns)):
+        role, text, stamp = turn[0]
+        summary = _title(text) if role == "user" else "(the agent, before your first message)"
+        replies = sum(r == "assistant" for r, _, _ in turn)
+        msgs = "".join(f"<div class='msg {r}'><div class=role>{ {'user': 'You', 'note': 'Note'}.get(r, 'Agent')} · {_local_time(ts)}</div>"
+                       f"<div class=md>{markdown(t)}</div></div>" for r, t, ts in turn)
+        blocks.append(f"<details class=turn data-key={len(turns) - n}{' open' if n < open_turns else ''}><summary><span class=when>{_local_time(stamp)}</span>"
+                      f"<span class=prompt>{html.escape(summary)}</span><span class=muted>{replies} repl{'ies' if replies != 1 else 'y'}</span></summary>{msgs}</details>")
+    note = "<p class=muted>Antigravity keeps full transcripts in a binary format; this shows its summary. Open it to see everything.</p>" if s["tool"] == "agy" else ""
+    body = f"""<p><a href=/>← All sessions</a></p><h1>{html.escape(s['title'] or '(no prompt)')}</h1>
+<p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
+<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>{note}
+<div class=bar data-version='{chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{CHAT_JS}{COLLAPSE[1]}"""
+    return page(s["title"] or "Session", body)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def _send(self, status, body, ctype="text/html; charset=utf-8", headers=()):
+        data = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in headers:
+            self.send_header(k, v)
+        self.end_headers()
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the browser moved on (a reload, or an app opening) before the answer arrived
+
+    def do_GET(self):
+        url = urlparse(self.path)
+        qs = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == "/":
+            cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
+            return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
+        if url.path == "/version":  # with tool and id: one chat's page
+            s = find(qs.get("tool"), qs.get("id")) if "id" in qs else None
+            digest = chat_version(s) if s else "gone" if "id" in qs else version()
+            return self._send(200, digest, "text/plain", [("Cache-Control", "no-store")])
+        if url.path == "/s":
+            s = find(qs.get("tool"), qs.get("id"))
+            return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))
+        self._send(404, "not found", "text/plain")
+
+    def do_POST(self):
+        # Only this page may open sessions: refuse requests from other sites.
+        origin = self.headers.get("Origin", "")
+        if origin not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
+            return self._send(403, "forbidden", "text/plain")
+        length = int(self.headers.get("Content-Length", 0))
+        form = {k: v[0] for k, v in parse_qs(self.rfile.read(min(length, 4096)).decode()).items()}
+        s = find(form.get("tool"), form.get("id"))
+        if not s:
+            return self._send(404, "no such session", "text/plain")
+        back = [("Location", self.headers.get("Referer") or "/")]
+        if self.path == "/archive":
+            archive(s)
+            snapshot(refresh=True)
+            return self._send(303, "", headers=back)
+        if self.path == "/unarchive":
+            set_hidden(f"{s['tool']}:{s['id']}", False)
+            snapshot(refresh=True)
+            return self._send(303, "", headers=back)
+        if self.path != "/open":
+            return self._send(404, "not found", "text/plain")
+        # Prefer the harness's own app; use Terminal when asked, or when the app cannot show this chat.
+        if form.get("where") == "terminal" or not open_in_app(s):
+            open_in_terminal(resume_command(s))
+        self._send(303, "", headers=[("Location", self.headers.get("Referer") or "/")])
+
+    def log_message(self, *args):
+        pass
