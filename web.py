@@ -363,7 +363,7 @@ def settings_page(qs):
 <div class=actions><button type=button id=bn-on>Turn on</button><button type=button id=bn-off class=alt>Turn off</button>
 <button type=button id=bn-test class=alt>Show a test</button></div></section>
 <section class='card wide'><h2>Your phone <span class=muted>through <a href=https://ntfy.sh target=_blank rel=noopener>ntfy</a></span></h2>
-<label class=field>Topic <span class=row><input name=topic id=topic value='{value(topic)}' placeholder='Empty: phone alerts off' pattern='[A-Za-z0-9_-]{{1,64}}' autocomplete=off spellcheck=false>
+<label class=field>Topic <span class=row><input name=topic id=topic value='{value(topic)}' placeholder='Empty: phone alerts off' pattern='[A-Za-z0-9_\-]{{1,64}}' autocomplete=off spellcheck=false>
 <button type=button class=alt id=new-topic>New random topic</button><button type=button class=alt id=copy-topic>Copy</button></span></label>
 <p class='muted small'>Subscribe to this topic in the ntfy app. Anyone who knows it can read it on a public server: keep it long and random.</p>
 <div class=two>
