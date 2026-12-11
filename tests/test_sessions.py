@@ -151,10 +151,10 @@ class Markdown(unittest.TestCase):
     def test_page_shows_newest_turn_first(self):
         s = {"tool": "claude", "id": "x", "title": "t", "models": [], "cwd": "", "archived": False,
              "waiting": "", "active": False, "question": "",
-             "messages": [("user", "alpha", ""), ("assistant", "one", ""), ("user", "bravo", ""), ("assistant", "two", "")]}
+             "messages": [("user", "alpha", ""), ("assistant", "oscar", ""), ("user", "bravo", ""), ("assistant", "tango", "")]}
         page = web.session_page(s)
         self.assertLess(page.index("bravo"), page.index("alpha"))
-        self.assertLess(page.index("bravo"), page.index("two"))
+        self.assertLess(page.index("bravo"), page.index("tango"))
         self.assertIn(f"data-version='{state.chat_version(s)}'", page)
         s["messages"].append(("assistant", "three", ""))
         self.assertNotEqual(state.chat_version(s), state.chat_version({**s, "messages": s["messages"][:-1]}))
@@ -520,14 +520,14 @@ class Notices(unittest.TestCase):
         self.addCleanup(setattr, state, "MAC_FILE", old_file)
         self.assertTrue(state.mac_alert("T", "M", "wait"))  # no file: on, all kinds, with a sound
         self.assertIn('sound name "Glass"', ran[-1])
-        state.save_mac_settings({"mac_on": ["1"], "kinds": ["pr"]})
+        state.save_mac_settings({"mac_on": ["1"], "mac_kinds": ["pr"]})
         self.assertEqual(json.load(open(state.MAC_FILE)), {"sound": False, "kinds": ["pr"]})
         self.assertFalse(state.mac_alert("T", "M", "wait"))
         self.assertTrue(state.mac_alert("T", "M", "pr"))
         self.assertNotIn("sound name", ran[-1])
         state.save_mac_settings({})
         self.assertFalse(state.mac_alert("T", "M", "pr"))  # off
-        state.save_mac_settings({"mac_on": ["1"], "mac_sound": ["1"], "kinds": list(state.PHONE_KINDS)})
+        state.save_mac_settings({"mac_on": ["1"], "mac_sound": ["1"], "mac_kinds": list(state.PHONE_KINDS)})
         self.assertFalse(os.path.exists(state.MAC_FILE))  # all defaults: no file
 
     def test_quiet_hours_cross_midnight(self):

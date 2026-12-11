@@ -125,16 +125,14 @@ class Pages(unittest.TestCase):
         state.PHONE_FILE = os.path.join(tempfile.mkdtemp(), "phone.json")
         self.addCleanup(setattr, state, "PHONE_FILE", old)
         form = {"topic": ["agent-x1"], "server": ["https://ntfy.sh/"], "token": ["tk"], "detail": ["brief"],
-                "kinds": ["wait", "pr"], "quiet_on": ["1"], "quiet_start": ["22:00"], "quiet_end": ["08:00"]}
+                "phone_kinds": ["wait", "pr"], "quiet_on": ["1"], "quiet_start": ["22:00"], "quiet_end": ["08:00"]}
         self.assertEqual(state.save_phone_settings(form), "")
         self.assertEqual(json.load(open(state.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk",
                                                              "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]})
-        self.assertEqual(state.save_phone_settings({**form, "token": [""], "kinds": list(state.PHONE_KINDS), "quiet_on": []}), "")
+        self.assertEqual(state.save_phone_settings({**form, "token": [""], "phone_kinds": list(state.PHONE_KINDS), "quiet_on": []}), "")
         self.assertEqual(json.load(open(state.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk"})  # token kept
         page = check(self, web.settings_page({"saved": "1"}))
         self.assertIn("value='agent-x1'", page)
-        self.assertIn("Browser notifications", page)
-        self.assertIn("Show notifications on this Mac", page)
         self.assertIn("class=bn-kind value=wait", page)
         self.assertIn("Saved.", page)
         self.assertNotIn("tk", page.split("Access token")[1][:200])  # the token is never shown

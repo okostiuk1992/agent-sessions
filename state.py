@@ -434,7 +434,7 @@ def save_phone_settings(form):
         config["token"] = token
     if one("detail") == "full":
         config["full"] = True
-    kinds = [k for k in form.get("kinds", []) if k in PHONE_KINDS]
+    kinds = [k for k in form.get("phone_kinds", []) if k in PHONE_KINDS]
     if len(kinds) != len(PHONE_KINDS):
         config["kinds"] = kinds
     if one("quiet_on"):
@@ -503,7 +503,7 @@ def save_mac_settings(form):
         config["off"] = True
     if not form.get("mac_sound"):
         config["sound"] = False
-    kinds = [k for k in form.get("kinds", []) if k in PHONE_KINDS]
+    kinds = [k for k in form.get("mac_kinds", []) if k in PHONE_KINDS]
     if len(kinds) != len(PHONE_KINDS):
         config["kinds"] = kinds
     if not config:

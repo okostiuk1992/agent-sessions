@@ -353,64 +353,76 @@ def _day_summary(n):
     return f"<div class=day-summary>{' · '.join(parts)}</div>"
 
 
+KIND_LABELS = {"wait": ("Waiting for you", "A question or an approval"), "review": ("Ready for review", "A turn finished with work to look at"),
+               "stalled": ("Stalled", "A turn stopped updating for 10 minutes"), "overlap": ("Same files", "Two chats edited the same unpushed files"),
+               "shared": ("Same folder", "Two active chats work in one folder"), "pr": ("Pull request problems", "Checks fail, or changes requested"),
+               "health": ("Cannot read data", "A harness's files stopped making sense")}
+SETTINGS_NOTES = {"saved": ("ok", "Saved."), "mac_tested": ("ok", "Saved, and a test shown on this Mac."),
+                  "mac_off": ("warn", "Saved. No test: notifications on this Mac are off."),
+                  "phone_tested": ("ok", "Saved, and a test sent. It should be on your phone now."),
+                  "phone_off": ("warn", "Saved. No test: set a topic first.")}
+
+
 def settings_page(qs):
-    """Settings: phone push notifications through ntfy, saved to phone.json."""
-    config = _read_json(state.PHONE_FILE) or {}
-    kinds = config.get("kinds") if isinstance(config.get("kinds"), list) else list(PHONE_KINDS)
-    quiet = config.get("quiet") if isinstance(config.get("quiet"), list) and len(config["quiet"]) == 2 else None
+    """Settings: where each kind of alert goes (this Mac, this browser, your phone), and each channel's own options."""
+    mac, phone = _read_json(state.MAC_FILE) or {}, _read_json(state.PHONE_FILE) or {}
+    listed = lambda config: config["kinds"] if isinstance(config.get("kinds"), list) else list(PHONE_KINDS)
+    mac_kinds, phone_kinds = listed(mac), listed(phone)
+    quiet = phone.get("quiet") if isinstance(phone.get("quiet"), list) and len(phone["quiet"]) == 2 else None
     value = lambda v: html.escape(str(v), quote=True)
-    topic = config.get("topic", "")
-    note = (f"<p class=health>{html.escape(qs['error'])}</p>" if qs.get("error") else
-            "<p class=saved>Saved.</p>" if qs.get("saved") else
-            "<p class=saved>Saved, and a test notification sent. It should be on your phone now.</p>" if qs.get("tested") else
-            "<p class=saved>Saved, and a test notification shown on this Mac.</p>" if qs.get("mac_tested") else
-            "<p class=health>Saved. No test: Mac notifications are off.</p>" if qs.get("mac_off") else "")
-    mac = _read_json(state.MAC_FILE) or {}
-    mac_kinds = mac.get("kinds") if isinstance(mac.get("kinds"), list) else list(PHONE_KINDS)
-    mac_checks = "".join(f"<label class=check><input type=checkbox name=kinds value={k}{' checked' if k in mac_kinds else ''}> {html.escape(label)}</label>"
-                         for k, label in PHONE_KINDS.items())
-    checks = "".join(f"<label class=check><input type=checkbox name=kinds value={k}{' checked' if k in kinds else ''}> {html.escape(label)}</label>"
-                     for k, label in PHONE_KINDS.items())
-    subscribe = (f"<p class=muted>On your phone: install the ntfy app and subscribe to <code>{html.escape(topic)}</code> on "
-                 f"<code>{html.escape(config.get('server', 'https://ntfy.sh'))}</code>.</p>") if topic else ""
-    body = f"""<p><a href=/>← All sessions</a></p><h1>Settings</h1>{note}
-<form method=post action=/settings/mac class=settings>
-<h2>Mac notifications</h2>
-<p class=muted>Shown by macOS. Turn them off, or keep only some kinds, when you get the same alerts in the browser or on your phone.</p>
-<label class=check><input type=checkbox name=mac_on value=1{'' if mac.get('off') is True else ' checked'}> Show notifications on this Mac</label>
-<label class=check><input type=checkbox name=mac_sound value=1{'' if mac.get('sound') is False else ' checked'}> With a sound</label>
-<h3>Show these on the Mac</h3>{mac_checks}
-<div class=actions><button>Save</button><button formaction=/settings/mac/test class=alt>Save and show a test</button></div>
-</form>
-<form method=post action=/settings class=settings>
-<h2>Phone notifications</h2>
-<p class=muted>Sent through <a href=https://ntfy.sh target=_blank>ntfy</a> as well as to this Mac. Leave the topic empty to turn them off.
-Anyone who knows the topic can read it on a public server: make it long and random.</p>
-<label>Topic <span class=row><input name=topic id=topic value='{value(topic)}' placeholder='off' pattern='[A-Za-z0-9_-]{{1,64}}'>
-<button type=button class=alt onclick="topic.value='agent-sessions-'+[...crypto.getRandomValues(new Uint8Array(10))].map(b=>b.toString(16).padStart(2,'0')).join('')">New random topic</button></span></label>
-{subscribe}
-<label>Server <input name=server value='{value(config.get("server", "https://ntfy.sh"))}'></label>
-<label>Access token <input type=password name=token autocomplete=off placeholder='{"set: leave empty to keep it" if config.get("token") else "only for a server with access control"}'></label>
-{"<label class=check><input type=checkbox name=clear_token value=1> Remove the saved token</label>" if config.get("token") else ""}
-<h3>What a notification says</h3>
-<label class=check><input type=radio name=detail value=brief{'' if config.get('full') else ' checked'}> Kind and project only, e.g. “Waiting for you · solution-dashcare”</label>
-<label class=check><input type=radio name=detail value=full{' checked' if config.get('full') else ''}> Also the prompt or pull request title (they pass through the ntfy server)</label>
-<h3>Send these to the phone</h3>{checks}
-<h3>Quiet hours</h3>
-<label class=check><input type=checkbox name=quiet_on value=1{' checked' if quiet else ''}> Hold phone notifications from
-<input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}'> to <input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}'>,
-then send one summary</label>
-<div class=actions><button>Save</button><button formaction=/settings/test class=alt>Save and send a test</button></div>
-</form>
-<div class=settings>
-<h2>Browser notifications</h2>
-<p class=muted>While a tab of this page is open, this browser shows each alert; click one to open its chat or pull request.
-The choice is kept in this browser only. Notifications on this Mac stay as they are.</p>
-<p id=bn-state class=saved></p>
+    on = lambda flag: " checked" if flag else ""
+    topic, server = phone.get("topic", ""), phone.get("server", "https://ntfy.sh")
+    tone, text = (("warn", qs["error"]) if qs.get("error") else next((SETTINGS_NOTES[k] for k in SETTINGS_NOTES if qs.get(k)), ("", "")))
+    note = f"<p class='toast {tone}' role=status>{html.escape(text)}</p>" if text else ""
+    chip = lambda ok, yes, no: f"<span class='chip {'on' if ok else 'off'}'>{yes if ok else no}</span>"
+    rows = "".join(
+        f"<tr><th scope=row><b>{label}</b><span class=muted>{help_}</span></th>"
+        f"<td><input type=checkbox switch name=mac_kinds value={k}{on(k in mac_kinds)} aria-label='{label}: on this Mac'></td>"
+        f"<td><input type=checkbox switch class=bn-kind value={k} aria-label='{label}: in this browser'></td>"
+        f"<td><input type=checkbox switch name=phone_kinds value={k}{on(k in phone_kinds)} aria-label='{label}: on your phone'></td></tr>"
+        for k, (label, help_) in KIND_LABELS.items())
+    body = f"""<p><a href=/>← All sessions</a></p>
+<header class=set-head><h1>Settings</h1><p class=muted>Where alerts about your chats go. Mac and phone settings are kept on this Mac; browser settings in this browser.</p></header>{note}
+<form method=post action=/settings class=settings id=settings>
+<section class=card>
+<h2>Where alerts go</h2>
+<table class=matrix><thead><tr><th scope=col>Alert</th>
+<th scope=col>Mac {chip(mac.get("off") is not True, "On", "Off")}</th>
+<th scope=col>Browser <span class='chip off' id=bn-chip>Off</span></th>
+<th scope=col>Phone {chip(bool(topic), "On", "Not set up")}</th></tr></thead>
+<tbody>{rows}</tbody></table>
+<p class='muted small'>Browser switches save at once. The others save with the button below.</p>
+</section>
+<div class=cards>
+<section class=card><h2>This Mac</h2>
+<label class=line><input type=checkbox switch name=mac_on value=1{on(mac.get("off") is not True)}> Show notifications</label>
+<label class=line><input type=checkbox switch name=mac_sound value=1{on(mac.get("sound") is not False)}> Play a sound</label>
+<div class=actions><button formaction=/settings/test/mac class=alt>Save and show a test</button></div></section>
+<section class=card><h2>This browser</h2>
+<p class=muted>Shows alerts while a tab of this page is open; a click opens the chat or pull request.</p>
+<p id=bn-state class=state>Off in this browser.</p>
 <div class=actions><button type=button id=bn-on>Turn on</button><button type=button id=bn-off class=alt>Turn off</button>
-<button type=button id=bn-test class=alt>Send a test</button></div>
-<h3>Show these in the browser</h3>{''.join(f"<label class=check><input type=checkbox class=bn-kind value={k}> {html.escape(label)}</label>" for k, label in PHONE_KINDS.items())}
-</div>{SETTINGS_JS}"""
+<button type=button id=bn-test class=alt>Show a test</button></div></section>
+<section class='card wide'><h2>Your phone <span class=muted>through <a href=https://ntfy.sh target=_blank rel=noopener>ntfy</a></span></h2>
+<label class=field>Topic <span class=row><input name=topic id=topic value='{value(topic)}' placeholder='Empty: phone alerts off' pattern='[A-Za-z0-9_-]{{1,64}}' autocomplete=off spellcheck=false>
+<button type=button class=alt id=new-topic>New random topic</button><button type=button class=alt id=copy-topic>Copy</button></span></label>
+<p class='muted small'>Subscribe to this topic in the ntfy app. Anyone who knows it can read it on a public server: keep it long and random.</p>
+<div class=two>
+<label class=field>Server <input name=server value='{value(server)}' inputmode=url spellcheck=false></label>
+<label class=field>Access token <input type=password name=token autocomplete=off placeholder='{"Saved: leave empty to keep" if phone.get("token") else "Only for a server with access control"}'></label>
+</div>
+{"<label class=line><input type=checkbox switch name=clear_token value=1> Remove the saved token</label>" if phone.get("token") else ""}
+<fieldset><legend>Each alert says</legend>
+<label class=line><input type=radio name=detail value=brief{on(not phone.get("full"))}> The kind and project: “Waiting for you · solution-dashcare”</label>
+<label class=line><input type=radio name=detail value=full{on(phone.get("full"))}> Also the prompt or pull request title <span class=muted>(they pass through the ntfy server)</span></label></fieldset>
+<fieldset><legend>Quiet hours</legend>
+<label class=line><input type=checkbox switch name=quiet_on value=1{on(quiet)}> Hold alerts from
+<input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}' aria-label='Quiet from'> to
+<input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}' aria-label='Quiet until'>, then send one summary</label></fieldset>
+<div class=actions><button formaction=/settings/test/phone class=alt>Save and send a test</button></div></section>
+</div>
+<div class=savebar id=savebar hidden><span>Unsaved changes</span><button type=button class=alt id=discard>Discard</button><button>Save changes</button></div>
+</form>{SETTINGS_JS}"""
     return page("Settings", body)
 
 
@@ -669,17 +681,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
         fields = parse_qs(self.rfile.read(min(length, 8192)).decode())
-        if self.path in ("/settings/mac", "/settings/mac/test"):
+        if self.path in ("/settings", "/settings/test/mac", "/settings/test/phone"):  # one form: this Mac and the phone
             save_mac_settings(fields)
-            tested = self.path.endswith("/test") and mac_alert("Agent sessions", "Test: Mac notifications work")
-            note = "mac_tested=1" if tested else "mac_off=1" if self.path.endswith("/test") else "saved=1"
-            return self._send(303, "", headers=[("Location", f"/settings?{note}")])
-        if self.path in ("/settings", "/settings/test"):
             error = save_phone_settings(fields)
-            if not error and self.path == "/settings/test":
-                sent = send_phone("Agent sessions", "Test", "Test from Agent sessions settings")
-                error = "" if sent else "Nothing sent: set a topic first."
-            note = f"error={quote(error)}" if error else ("tested=1" if self.path == "/settings/test" else "saved=1")
+            if error:
+                note = f"error={quote(error)}"
+            elif self.path.endswith("/mac"):
+                note = "mac_tested=1" if mac_alert("Agent sessions", "Test: notifications on this Mac work") else "mac_off=1"
+            elif self.path.endswith("/phone"):
+                note = "phone_tested=1" if send_phone("Agent sessions", "Test", "Test from Agent sessions settings") else "phone_off=1"
+            else:
+                note = "saved=1"
             return self._send(303, "", headers=[("Location", f"/settings?{note}")])
         form = {k: v[0] for k, v in fields.items()}
         s = find(form.get("tool"), form.get("id"))
