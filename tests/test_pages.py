@@ -134,6 +134,7 @@ class Pages(unittest.TestCase):
         page = check(self, web.settings_page({"saved": "1"}))
         self.assertIn("value='agent-x1'", page)
         self.assertIn("Browser notifications", page)
+        self.assertIn("Show notifications on this Mac", page)
         self.assertIn("class=bn-kind value=wait", page)
         self.assertIn("Saved.", page)
         self.assertNotIn("tk", page.split("Access token")[1][:200])  # the token is never shown

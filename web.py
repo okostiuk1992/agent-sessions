@@ -13,7 +13,7 @@ from common import HARNESSES, HOME, PORT, _epoch, _read_json
 from harness import _title
 from repos import commits_today, github_repos, main_repo, repo_state, worktrees
 import state
-from state import PHONE_KINDS, archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, recent, resume_command, save_phone_settings, send_phone, set_hidden, snapshot, version
+from state import PHONE_KINDS, archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, send_phone, set_hidden, snapshot, version
 
 
 # --- Pages ----------------------------------------------------------------
@@ -362,12 +362,26 @@ def settings_page(qs):
     topic = config.get("topic", "")
     note = (f"<p class=health>{html.escape(qs['error'])}</p>" if qs.get("error") else
             "<p class=saved>Saved.</p>" if qs.get("saved") else
-            "<p class=saved>Saved, and a test notification sent. It should be on your phone now.</p>" if qs.get("tested") else "")
+            "<p class=saved>Saved, and a test notification sent. It should be on your phone now.</p>" if qs.get("tested") else
+            "<p class=saved>Saved, and a test notification shown on this Mac.</p>" if qs.get("mac_tested") else
+            "<p class=health>Saved. No test: Mac notifications are off.</p>" if qs.get("mac_off") else "")
+    mac = _read_json(state.MAC_FILE) or {}
+    mac_kinds = mac.get("kinds") if isinstance(mac.get("kinds"), list) else list(PHONE_KINDS)
+    mac_checks = "".join(f"<label class=check><input type=checkbox name=kinds value={k}{' checked' if k in mac_kinds else ''}> {html.escape(label)}</label>"
+                         for k, label in PHONE_KINDS.items())
     checks = "".join(f"<label class=check><input type=checkbox name=kinds value={k}{' checked' if k in kinds else ''}> {html.escape(label)}</label>"
                      for k, label in PHONE_KINDS.items())
     subscribe = (f"<p class=muted>On your phone: install the ntfy app and subscribe to <code>{html.escape(topic)}</code> on "
                  f"<code>{html.escape(config.get('server', 'https://ntfy.sh'))}</code>.</p>") if topic else ""
     body = f"""<p><a href=/>← All sessions</a></p><h1>Settings</h1>{note}
+<form method=post action=/settings/mac class=settings>
+<h2>Mac notifications</h2>
+<p class=muted>Shown by macOS. Turn them off, or keep only some kinds, when you get the same alerts in the browser or on your phone.</p>
+<label class=check><input type=checkbox name=mac_on value=1{'' if mac.get('off') is True else ' checked'}> Show notifications on this Mac</label>
+<label class=check><input type=checkbox name=mac_sound value=1{'' if mac.get('sound') is False else ' checked'}> With a sound</label>
+<h3>Show these on the Mac</h3>{mac_checks}
+<div class=actions><button>Save</button><button formaction=/settings/mac/test class=alt>Save and show a test</button></div>
+</form>
 <form method=post action=/settings class=settings>
 <h2>Phone notifications</h2>
 <p class=muted>Sent through <a href=https://ntfy.sh target=_blank>ntfy</a> as well as to this Mac. Leave the topic empty to turn them off.
@@ -655,6 +669,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
         fields = parse_qs(self.rfile.read(min(length, 8192)).decode())
+        if self.path in ("/settings/mac", "/settings/mac/test"):
+            save_mac_settings(fields)
+            tested = self.path.endswith("/test") and mac_alert("Agent sessions", "Test: Mac notifications work")
+            note = "mac_tested=1" if tested else "mac_off=1" if self.path.endswith("/test") else "saved=1"
+            return self._send(303, "", headers=[("Location", f"/settings?{note}")])
         if self.path in ("/settings", "/settings/test"):
             error = save_phone_settings(fields)
             if not error and self.path == "/settings/test":

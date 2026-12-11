@@ -381,8 +381,7 @@ def find_agent(tool, sid, agent_id):
 def notify(title, message, brief="", kind=None, url="/"):
     """A macOS notification; also to your phone when phone.json says so, and
     to open pages that turned browser notifications on (they read recent())."""
-    script = f"display notification {json.dumps(message)} with title {json.dumps(title)} sound name \"Glass\""
-    subprocess.run(["osascript", "-e", script], check=False)
+    mac_alert(title, message, kind)
     send_phone(title, message, brief, kind)
     remember(title, message, kind, url)
 
@@ -479,6 +478,42 @@ def flush_phone(now=None):
     _held.clear()
     summary = "While quiet: " + ", ".join(f"{n} {label}" for label, n in counts.items())
     return _post_phone(config, "Agent sessions", summary)
+
+
+MAC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac.json")
+
+
+def mac_alert(title, message, kind=None):
+    """A macOS notification, unless mac.json turns them off or leaves this
+    kind out: {"off": true, "kinds": ["wait", "pr"], "sound": false}.
+    Absent: all kinds, with a sound. Returns whether one was shown."""
+    config = _read_json(MAC_FILE) or {}
+    if config.get("off") is True or (isinstance(config.get("kinds"), list) and kind and kind not in config["kinds"]):
+        return False
+    sound = "" if config.get("sound") is False else ' sound name "Glass"'
+    script = f"display notification {json.dumps(message)} with title {json.dumps(title)}{sound}"
+    subprocess.run(["osascript", "-e", script], check=False)
+    return True
+
+
+def save_mac_settings(form):
+    """Write mac.json from the Settings form; with everything at its default, remove it."""
+    config = {}
+    if not form.get("mac_on"):
+        config["off"] = True
+    if not form.get("mac_sound"):
+        config["sound"] = False
+    kinds = [k for k in form.get("kinds", []) if k in PHONE_KINDS]
+    if len(kinds) != len(PHONE_KINDS):
+        config["kinds"] = kinds
+    if not config:
+        if os.path.exists(MAC_FILE):
+            os.remove(MAC_FILE)
+        return ""
+    with open(MAC_FILE + ".new", "w") as f:
+        json.dump(config, f, indent=1)
+    os.replace(MAC_FILE + ".new", MAC_FILE)
+    return ""
 
 
 PHONE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone.json")

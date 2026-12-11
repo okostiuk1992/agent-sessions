@@ -511,6 +511,25 @@ class Notices(unittest.TestCase):
         self.assertEqual([n["url"] for n in state.recent(first - 1)["notices"]], ["/s?tool=codex&id=c%201", "https://github.com/o/r/pull/7"])
         self.assertEqual(len(state.recent(first)["notices"]), 1)
 
+    def test_mac_settings(self):
+        ran = []
+        old_run, old_file = state.subprocess.run, state.MAC_FILE
+        state.subprocess.run = lambda args, **kw: ran.append(args[-1])
+        state.MAC_FILE = os.path.join(TMP.name, "mac.json")
+        self.addCleanup(setattr, state.subprocess, "run", old_run)
+        self.addCleanup(setattr, state, "MAC_FILE", old_file)
+        self.assertTrue(state.mac_alert("T", "M", "wait"))  # no file: on, all kinds, with a sound
+        self.assertIn('sound name "Glass"', ran[-1])
+        state.save_mac_settings({"mac_on": ["1"], "kinds": ["pr"]})
+        self.assertEqual(json.load(open(state.MAC_FILE)), {"sound": False, "kinds": ["pr"]})
+        self.assertFalse(state.mac_alert("T", "M", "wait"))
+        self.assertTrue(state.mac_alert("T", "M", "pr"))
+        self.assertNotIn("sound name", ran[-1])
+        state.save_mac_settings({})
+        self.assertFalse(state.mac_alert("T", "M", "pr"))  # off
+        state.save_mac_settings({"mac_on": ["1"], "mac_sound": ["1"], "kinds": list(state.PHONE_KINDS)})
+        self.assertFalse(os.path.exists(state.MAC_FILE))  # all defaults: no file
+
     def test_quiet_hours_cross_midnight(self):
         from datetime import datetime
         night = {"quiet": ["22:00", "08:00"]}
