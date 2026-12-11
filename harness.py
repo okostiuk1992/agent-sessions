@@ -89,6 +89,29 @@ def _new_session(tool, path, sid=""):
             "prs": set(), "edited": {}, "asked": {}, "updated": _iso(os.path.getmtime(path))}
 
 
+_PATH = r"""['"]?([~\w./@+-]+\.\w+|[~\w./@+-]*/[\w.@+-]+)['"]?"""
+_PY_PATH = re.compile(r"""(\w+)\s*=\s*Path\(\s*['"]([^'"]+)['"]\s*\)""")
+_PY_WRITE = re.compile(r"""Path\(\s*['"]([^'"]+)['"]\s*\)\.write_(?:text|bytes)\(""")
+_REDIRECT = re.compile(r"(?<![\d&<>=-])>>?\s*" + _PATH)  # not 2>, &>, =>, ->
+_TEE = re.compile(r"\btee\s+(?:-a\s+)?" + _PATH)
+_SED = re.compile(r"\bsed\s+(?:-[a-zA-Z]*\s+)*-i\b[^\n;&|]*?\s" + _PATH + r"\s*(?:$|[;&|\n])", re.M)
+
+
+def shell_writes(command, cwd):
+    """Files a shell command (or a script it runs) writes, as far as its text
+    shows: Python Path.write_text/bytes, sed -i, > and >> redirections, tee.
+    Relative paths count from a leading "cd dir &&", else from cwd."""
+    if not isinstance(command, str) or not command:
+        return set()
+    lead = re.match(r"\s*cd\s+(['\"]?)([^'\"\s&;]+)\1\s*&&", command)
+    base = os.path.expanduser(lead.group(2)) if lead else cwd or HOME
+    names = set(_PY_WRITE.findall(command)) | set(_TEE.findall(command)) | set(_SED.findall(command))
+    names |= {m for m in _REDIRECT.findall(command) if not m.startswith("/dev/")}
+    variables = dict(_PY_PATH.findall(command))
+    names |= {variables[v] for v in re.findall(r"(\w+)\.write_(?:text|bytes)\(", command) if v in variables}
+    return {os.path.normpath(os.path.join(base, os.path.expanduser(n))) for n in names if "$" not in n and "*" not in n}
+
+
 TOOL_ARGS = ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt")
 
 
@@ -134,6 +157,9 @@ def parse_claude(path, sidechain=False):
                     s["ask"] = ((block.get("input") or {}).get("ask") or "").strip()
                 if block.get("name") in EDIT_TOOLS and isinstance(path, str):
                     s["edited"][path] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
+                if block.get("name") == "Bash":  # files a command writes, as far as its text shows
+                    for written in shell_writes((block.get("input") or {}).get("command"), d.get("cwd") or s["cwd"]):
+                        s["edited"][written] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
             elif block.get("type") == "tool_result":
                 s["done"].add(block.get("tool_use_id"))
                 s["turn_open"] = True  # the agent goes on with the result
@@ -196,6 +222,14 @@ def parse_codex(path):
             if p.get("name") in QUESTION_TOOLS:
                 s["asked"][p.get("call_id")] = question_text(p.get("arguments") or p.get("input"))
             code = p.get("input") or p.get("arguments") or ""
+            try:  # exec_command passes JSON arguments; exec passes a script with the commands in it
+                args = json.loads(code) if p.get("arguments") else {}
+            except ValueError:
+                args = {}
+            command = (args.get("cmd") or args.get("command") or "") if isinstance(args, dict) else ""
+            command = " ".join(command) if isinstance(command, list) else command
+            for written in shell_writes(command or code, (args.get("workdir") if isinstance(args, dict) else "") or s["cwd"]):
+                s["edited"][written] = (_epoch(d.get("timestamp")) or 0, s.get("branch", ""), s["cwd"])
             if "File: " in code:
                 for f in PATCH_FILE.findall(code):
                     if "${" not in f:

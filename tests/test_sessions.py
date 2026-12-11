@@ -232,6 +232,25 @@ class SubAgents(unittest.TestCase):
         self.assertEqual([(a["name"], a["running"]) for a in parent["agents"]], [("B", True), ("A", False)])
 
 
+class ShellWrites(unittest.TestCase):
+    def test_writes_a_command_shows(self):
+        script = 'cd /r && python3 - <<PY\nfrom pathlib import Path\np=Path("a/b.py")\np.write_text(s)\nPath("c.md").write_text(t)\nPY'
+        self.assertEqual(harness.shell_writes(script, "/elsewhere"), {"/r/a/b.py", "/r/c.md"})
+        self.assertEqual(harness.shell_writes("sed -i '' 's/x/y/' web.py && echo hi > out.txt 2>/dev/null | tee -a log/t.md", "/w"),
+                         {"/w/web.py", "/w/out.txt", "/w/log/t.md"})
+
+    def test_reads_and_arrows_are_not_writes(self):
+        self.assertEqual(harness.shell_writes("cat a.py && grep -n x b.py; f = (e) => e.textContent", "/w"), set())
+
+    def test_codex_exec_command_edits_count(self):
+        s = harness.parse_codex(transcript([
+            codex("session_meta", id="c", cwd="/w"),
+            codex("response_item", type="function_call", call_id="x", name="exec_command",
+                  arguments=json.dumps({"cmd": "sed -i 's/a/b/' src/app.py", "workdir": "/w"})),
+        ]))
+        self.assertIn("/w/src/app.py", s["edited"])
+
+
 class UnclaimedWork(unittest.TestCase):
     def test_change_goes_to_the_chat_active_after_it(self):
         now = time.time()
