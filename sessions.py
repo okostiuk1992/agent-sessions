@@ -506,7 +506,8 @@ def attach_agents(sessions, children, now):
 def hold_for_side_sessions(sessions, records):
     """Set s["children"], how many side sessions a Claude desktop chat started
     are still working (their record's spawnedFrom names it). Such a chat is
-    not ready for review yet, whatever its own last turn said."""
+    not ready for review yet, whatever its own last turn said; nor is one with
+    a sub-agent still running."""
     record = lambda s: (records.get(s["id"]) or {}) if s["tool"] == "claude" else {}
     by_local = {record(s).get("sessionId"): s for s in sessions if record(s)}
     for s in sessions:
@@ -516,7 +517,8 @@ def hold_for_side_sessions(sessions, records):
         if parent and s["active"]:
             parent["children"] += 1
     for s in sessions:
-        if s["children"]:
+        # Nor is a chat whose own sub-agents still run.
+        if s["children"] or any(a["running"] for a in s.get("agents", [])):
             s["review"] = ""
 
 

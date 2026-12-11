@@ -186,6 +186,12 @@ class SideSessions(unittest.TestCase):
         m.hold_for_side_sessions([parent, child], records)
         self.assertEqual((parent["children"], parent["review"]), (0, "Ready"))
 
+    def test_running_sub_agent_holds_review(self):
+        s = {"tool": "codex", "id": "x", "active": False, "review": "Finished: 2 files changed",
+             "agents": [{"name": "Zeno", "task": "", "running": True, "at": 0}]}
+        m.hold_for_side_sessions([s], {})
+        self.assertEqual(s["review"], "")
+
 
 class SubAgents(unittest.TestCase):
     def test_codex_spawned_agent_is_kept_guardian_check_is_not(self):
