@@ -114,7 +114,8 @@ def all_sessions():
         pass
     # Sub-agents are listed under the chat that started them, not as chats of their own.
     children = [s for s in sessions if s.get("parent")]
-    sessions = [s for s in sessions if not s.get("parent")]
+    runs = [s for s in sessions if s.get("review_run") and not s.get("parent")]
+    sessions = [s for s in sessions if not s.get("parent") and not s.get("review_run")]
     records = desktop_records()
     archived = prune_hidden(hidden(), {f"{s['tool']}:{s['id']}" for s in sessions})
     for s in sessions:
@@ -137,6 +138,7 @@ def all_sessions():
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     attach_agents(sessions, children, now)
+    link_review_runs(sessions, runs, now)
     count_tokens_today(sessions)
     mark_shared_folders(sessions)
     mark_overlaps(sessions)
@@ -219,6 +221,31 @@ def mark_shared_folders(sessions):
     for chats in by_folder.values():
         for s in chats:
             s["shared"] = [{"key": f"{c['tool']}:{c['id']}", "prompt": c["prompt"] or c["title"] or "(no prompt)"} for c in chats if c is not s]
+
+
+REVIEW_NAMES = {"codex": "Codex review", "agy": "Antigravity review"}
+
+
+def link_review_runs(sessions, runs, now):
+    """List one-shot runs of another harness (codex exec, agy -p) under the
+    chat whose shell command started them, like its sub-agents: the chat
+    whose command holds the run's prompt (up to 30 minutes before it), else
+    the one whose call came last before it, within 2 minutes: a run starts
+    at once. Runs no chat started stay hidden: they are jobs, not chats."""
+    calls = [(at, " ".join(command.split()), s) for s in sessions for at, command in s.get("review_calls", [])]
+    for run in runs:
+        prompt = next((t for r, t, _ in run["messages"] if r == "user"), "")
+        snippet = " ".join(prompt.removeprefix("/plan ").split())[:60]
+        started = run.get("started") or run["ts"]
+        word = "codex" if run["review_run"] == "codex" else "agy"
+        near = [c for c in calls if word in c[1] and c[0] - 5 <= started <= c[0] + 1800]
+        match = max([c for c in near if snippet and snippet in c[1]] or [c for c in near if started <= c[0] + 120],
+                    key=lambda c: c[0], default=None)
+        if match:
+            match[2]["agents"].append({"name": REVIEW_NAMES[run["review_run"]], "task": _title(prompt), "at": run["ts"],
+                                       "running": run["turn_open"] and now - run.get("mtime", run["ts"]) <= STALE, "id": run["id"],
+                                       "session": run if run["tool"] == "codex" else None, "tokens": run.get("tokens", {})})
+            match[2]["agents"].sort(key=lambda a: a["at"], reverse=True)
 
 
 def count_tokens_today(sessions):

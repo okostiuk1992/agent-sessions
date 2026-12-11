@@ -87,7 +87,7 @@ def _last_paragraph(text):
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
 def _new_session(tool, path, sid=""):
     return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
-            "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "updated": _iso(os.path.getmtime(path))}
+            "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "review_calls": [], "updated": _iso(os.path.getmtime(path))}
 
 
 def _add_tokens(s, stamp, total, cached):
@@ -122,6 +122,8 @@ def shell_writes(command, cwd):
     return {os.path.normpath(os.path.join(base, os.path.expanduser(n))) for n in names if "$" not in n and "*" not in n}
 
 
+# codex exec / agy run as a command: at a line start or after && || ; | $(, maybe after VAR=… or timeout N.
+REVIEW_CALL = re.compile(r"(?m)(?:^|&&|\|\||;|\||\$\()\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:codex\s+exec|agy)\b")
 TOOL_ARGS = ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt")
 
 
@@ -168,6 +170,9 @@ def parse_claude(path, sidechain=False):
                     s["ask"] = ((block.get("input") or {}).get("ask") or "").strip()
                 if block.get("name") in EDIT_TOOLS and isinstance(path, str):
                     s["edited"][path] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
+                if block.get("name") == "Bash" and REVIEW_CALL.search((block.get("input") or {}).get("command") or ""):
+                    # A review by another harness (codex exec, agy -p): its run is listed under this chat.
+                    s["review_calls"].append((_epoch(d.get("timestamp")) or 0, block["input"]["command"]))
                 if block.get("name") == "Bash":  # files a command writes, as far as its text shows
                     for written in shell_writes((block.get("input") or {}).get("command"), d.get("cwd") or s["cwd"]):
                         s["edited"][written] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
@@ -225,6 +230,8 @@ def parse_codex(path):
                 s["task"] = os.path.basename(p.get("agent_path") or "").replace("_", " ")
                 s["copied"], s["start"] = True, p.get("subagent_history_start_ordinal")
             s["id"], s["cwd"] = p.get("id", ""), p.get("cwd", "")
+            if p.get("originator") == "codex_exec":  # a one-shot codex exec run, such as a review another chat asked for
+                s["review_run"], s["started"] = "codex", _epoch(p.get("timestamp"))
             s["branch"] = (p.get("git") or {}).get("branch") or ""
         elif d.get("type") == "turn_context":
             s["cwd"] = p.get("cwd") or s["cwd"]
@@ -319,6 +326,15 @@ def _pb_text(data, *path):
     return next((v.decode("utf-8", "replace") for v in _pb_values(data, *path)), "")
 
 
+def _created(raw):
+    """When an Antigravity conversation started: its summary's field 7.1, in seconds, or None."""
+    try:
+        when = next((v for n, v in _pb(raw or b"") if n == 7 and isinstance(v, bytes)), b"")
+        return next((v for n, v in _pb(when) if n == 1 and isinstance(v, int)), None)
+    except (IndexError, ValueError):
+        return None
+
+
 def approval_request(raw):
     """What an Antigravity chat waits for you to allow, as text, or "". Its
     summary keeps a step that needs you at field 8.1, whatever the tool: 5.4.2
@@ -369,9 +385,13 @@ def antigravity_sessions():
                           "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
                           "question": approval_request(raw)}
             found[cid]["ask"] = "Waiting for your approval" if found[cid]["question"] else ""
+            found[cid]["created"] = _created(raw)
             if depth:  # a sub-agent the chat started: listed under it
                 found[cid].update(parent=parent, agent=agent or "sub-agent", task=title or preview or "")
-    return [s for cid, s in found.items() if cid not in headless]
+    for cid in headless & found.keys():
+        found[cid]["review_run"] = "agy"  # listed under the chat that started it, if one did
+        found[cid]["started"] = found[cid].pop("created", None)
+    return list(found.values())
 
 
 # Calls that wait on another agent, not on you.

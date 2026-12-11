@@ -263,6 +263,32 @@ class SharedFolders(unittest.TestCase):
         self.assertEqual((worktree["shared"], idle["shared"]), ([], []))
 
 
+class ReviewRuns(unittest.TestCase):
+    def test_calls_are_commands_not_mentions(self):
+        self.assertTrue(harness.REVIEW_CALL.search('cd /r && out=$(timeout 600 codex exec - < brief.md)'))
+        self.assertTrue(harness.REVIEW_CALL.search('agy -p "review it"'))
+        for text in ('grep -n agy x.py', 'echo "codex exec"', 'git commit -m "notes on `agy -p` runs"'):
+            self.assertFalse(harness.REVIEW_CALL.search(text), text)
+
+    def test_codex_exec_run_is_marked(self):
+        s = harness.parse_codex(transcript([codex("session_meta", id="e", cwd="/w", originator="codex_exec", timestamp="2026-12-11T09:00:00Z")]))
+        self.assertEqual(s["review_run"], "codex")
+
+    def test_run_listed_under_the_chat_that_started_it(self):
+        now = time.time()
+        mk = lambda id, calls: {"tool": "claude", "id": id, "agents": [], "review_calls": calls}
+        by_prompt = mk("p", [(now - 900, 'codex exec "Review the auth change carefully"')])
+        by_time = mk("t", [(now - 60, "codex exec - < brief.md")])
+        run = lambda id, prompt: {"tool": "codex", "id": id, "review_run": "codex", "started": now - 30, "ts": now, "turn_open": False,
+                                  "messages": [("user", prompt, "")]}
+        named, unnamed = run("r1", "Review the auth change carefully"), run("r2", "from a file")
+        stray = {**run("r3", "x"), "started": now - 5000}
+        state.link_review_runs([by_prompt, by_time], [named, unnamed, stray], now)
+        self.assertEqual([a["id"] for a in by_prompt["agents"]], ["r1"])
+        self.assertEqual([a["id"] for a in by_time["agents"]], ["r2"])
+        self.assertEqual(by_time["agents"][0]["name"], "Codex review")
+
+
 class UnclaimedWork(unittest.TestCase):
     def test_change_goes_to_the_chat_active_after_it(self):
         now = time.time()
