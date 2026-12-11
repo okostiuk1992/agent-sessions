@@ -100,7 +100,7 @@ def commits_today(folder):
     if hit and hit[1] == day and time.time() - hit[0] < GIT_TTL:
         return hit[2]
     commits = []
-    email = (_git(folder, "config", "user.email", expected=True) or "").strip() if os.path.isdir(folder) else ""
+    email = (_git(folder, "config", "user.email", expected=True) or "").strip() if repo_state(folder) else ""  # git config finds the global email outside a repository too
     if email:
         log = _git(folder, "log", "--exclude=refs/stash", "--all", "--no-merges", f"--since={day}T00:00:00",
                    f"--author={email}", "--format=%h%x09%ct%x09%s") or ""
