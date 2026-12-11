@@ -124,7 +124,8 @@ def worktrees(main):
     if hit and time.time() - hit[0] < GIT_TTL:
         return hit[1]
     found = []
-    for block in (_git(main, "worktree", "list", "--porcelain") or "").split("\n\n"):
+    listing = _git(main, "worktree", "list", "--porcelain") if repo_state(main) else ""  # a chat's folder need not be a repository
+    for block in (listing or "").split("\n\n"):
         fields = dict((line.split(" ", 1) + [""])[:2] for line in block.splitlines() if line)
         path = fields.get("worktree", "")
         if not path or os.path.realpath(path) == os.path.realpath(main):
