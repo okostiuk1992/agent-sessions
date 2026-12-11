@@ -6,6 +6,7 @@ import AppKit
 import UserNotifications
 
 let base = URL(string: "http://127.0.0.1:7340")!
+let amber = NSColor(red: 0.96, green: 0.69, blue: 0.25, alpha: 1)  // the app icon's "waiting for you" dot
 
 struct Chat: Decodable {
     let tool: String
@@ -64,7 +65,6 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position AgentSessions": 120])
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.autosaveName = "AgentSessions"
-        item.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Agent sessions")
         item.button?.imagePosition = .imageLeading
         show(nil)
         refresh()
@@ -73,6 +73,37 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.pollNotices() }
+    }
+
+    /// The menu bar icon, with a badge at its top right: a dot, or a circle with count when count > 0.
+    func icon(badge: NSColor?, count: Int) -> NSImage {
+        let symbol = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Agent sessions")!
+        guard let badge else {
+            symbol.isTemplate = true  // macOS colors it for light and dark menu bars
+            return symbol
+        }
+        let text = count > 9 ? "9+" : count > 0 ? String(count) : ""
+        let font = NSFont.systemFont(ofSize: 9, weight: .bold)
+        let label = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: NSColor.black])
+        let side = text.isEmpty ? 7 : max(11, label.size().width + 4)
+        let size = NSSize(width: symbol.size.width + side / 2, height: 18)
+        let image = NSImage(size: size, flipped: false) { _ in
+            // Drawn when shown, so labelColor follows the menu bar's light or dark look.
+            let mark = NSRect(x: 0, y: (size.height - symbol.size.height) / 2, width: symbol.size.width, height: symbol.size.height)
+            symbol.draw(in: mark)
+            NSColor.labelColor.set()
+            mark.fill(using: .sourceAtop)
+            let dot = NSRect(x: size.width - side, y: size.height - min(side, 11), width: side, height: min(side, 11))
+            NSGraphicsContext.current?.compositingOperation = .clear  // a gap between the bubbles and the badge
+            NSBezierPath(roundedRect: dot.insetBy(dx: -1.5, dy: -1.5), xRadius: 7, yRadius: 7).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            badge.set()
+            NSBezierPath(roundedRect: dot, xRadius: dot.height / 2, yRadius: dot.height / 2).fill()
+            label.draw(at: NSPoint(x: dot.midX - label.size().width / 2, y: dot.midY - label.size().height / 2))
+            return true
+        }
+        image.accessibilityDescription = count > 0 ? "Agent sessions: \(count) waiting" : "Agent sessions"
+        return image
     }
 
     func refresh() {
@@ -86,14 +117,19 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
     func show(_ summary: Summary?) {
         let menu = NSMenu()
         guard let summary else {
+            item.button?.image = icon(badge: nil, count: 0)
             item.button?.title = " !"
             menu.addItem(withTitle: "The Agent sessions page is not running", action: nil, keyEquivalent: "")
             menu.addItem(action("Start it", #selector(startPage)))
             finish(menu)
             return
         }
-        let waiting = summary.counts["waiting", default: 0], review = summary.counts["review", default: 0]
-        item.button?.title = waiting > 0 ? " \(waiting)" : review > 0 ? " ✓\(review)" : ""
+        let waiting = summary.counts["waiting", default: 0], stalled = summary.counts["stalled", default: 0]
+        let review = summary.counts["review", default: 0]
+        // A badge on the icon: amber with the count while chats wait for you, else a red dot (stalled) or a green one (ready).
+        item.button?.image = waiting > 0 ? icon(badge: amber, count: waiting)
+            : stalled > 0 ? icon(badge: .systemRed, count: 0) : review > 0 ? icon(badge: .systemGreen, count: 0) : icon(badge: nil, count: 0)
+        item.button?.title = ""
         for problem in summary.problems {
             menu.addItem(withTitle: "⚠ \(problem)", action: nil, keyEquivalent: "")
         }
