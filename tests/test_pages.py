@@ -111,7 +111,7 @@ class Pages(unittest.TestCase):
 
     def test_version_follows_what_pages_show(self):
         before = state.version()
-        state._snapshot[1]["waiting"] = ""
+        next(c for c in state._snapshot if c["id"] == "w")["waiting"] = ""
         self.assertNotEqual(before, state.version())
 
 
