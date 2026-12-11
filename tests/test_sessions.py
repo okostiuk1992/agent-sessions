@@ -445,15 +445,42 @@ class Notices(unittest.TestCase):
     def test_pull_request_alerts(self):
         pr = {"repo": "o/r", "number": 7, "title": "Fix", "checks": "failing", "review": "CHANGES_REQUESTED"}
         found = state.notices([], [(pr, [])])
-        self.assertEqual(found[("pr", "o/r", 7, "failing")], ("Pull request: checks failing", "o/r#7 Fix"))
+        self.assertEqual(found[("pr", "o/r", 7, "failing")], ("Pull request: checks failing", "o/r#7 Fix", "Pull request checks failing · o/r#7"))
         self.assertIn(("pr", "o/r", 7, "CHANGES_REQUESTED"), found)
         self.assertEqual(state.notices([], [({**pr, "checks": "passing", "review": "APPROVED"}, [])]), {})
         self.assertEqual(state.notices([], None), {})
 
     def test_chat_notices(self):
-        s = {"tool": "codex", "id": "c1", "title": "First", "prompt": "T", "cwd": "/w", "waiting": "Asked you a question",
+        s = {"tool": "codex", "id": "c1", "title": "First", "prompt": "T", "cwd": "/r/w", "waiting": "Asked you a question",
              "overlap": {}, "stalled": False, "review": ""}
-        self.assertEqual(list(state.notices([s], []).values()), [("Codex: Asked you a question", "T")])
+        self.assertEqual(list(state.notices([s], []).values()), [("Codex: Asked you a question", "T", "Waiting for you · w")])
+
+    def test_phone_gets_only_the_brief_line_unless_full(self):
+        import http.server, threading as th
+        got = []
+
+        class Hook(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                got.append((json.loads(self.rfile.read(int(self.headers["Content-Length"]))), self.headers.get("Authorization")))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Hook)
+        th.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        old = state.PHONE_FILE
+        state.PHONE_FILE = os.path.join(TMP.name, "phone.json")
+        self.addCleanup(setattr, state, "PHONE_FILE", old)
+        self.assertIsNone(state.send_phone("t", "secret prompt", "Waiting for you · app"))  # no file: off
+        for full in (False, True):
+            with open(state.PHONE_FILE, "w") as f:
+                json.dump({"topic": "me", "server": f"http://127.0.0.1:{server.server_port}", "token": "tk", "full": full}, f)
+            state.send_phone("Codex: Push it?", "secret prompt", "Waiting for you · app").join(5)
+        self.assertEqual(got[0], ({"topic": "me", "title": "Agent sessions", "message": "Waiting for you · app"}, "Bearer tk"))
+        self.assertEqual(got[1][0]["message"], "secret prompt")
 
 
 if __name__ == "__main__":

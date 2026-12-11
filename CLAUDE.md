@@ -16,7 +16,8 @@ Dependencies run one way: `common` ← `harness`, `repos`, `github` ← `state` 
 
 - Python standard library only. External commands: `git`, `gh`, `osascript`, `open`.
 - Test: `python3 -m unittest discover tests`; GitHub Actions (`.github/workflows/tests.yml`) runs them on every push. Pipe the output only after checking the exit status: `cmd | tail` hides a failure from `&&`.
-- Test detail: (`test_pages.py` renders every tab, a chat and a sub-agent on sample data and checks the HTML is balanced). Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
+- `tests/test_pages.py` renders every tab, a chat and a sub-agent on sample data and checks the HTML is balanced.
+- Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
 - The server restarts itself (same process, `os.execv`) within a second of a change to any `*.py` file or `static/`, once the new code imports; until then the old code keeps serving. `server.log` says which.
 
 ## Where the data comes from
@@ -40,4 +41,5 @@ Dependencies run one way: `common` ← `harness`, `repos`, `github` ← `state` 
 - Today tab: per project, today's chats, your commits (`repos.commits_today`: `git log --all` by `user.email`, stashes and merges left out, marked when on no remote branch) and your PRs opened or merged today (`github.prs_today`, `gh search prs --created/--merged-at`, refreshed by the PR thread), plus tokens.
 - Shared folders: chats active at once in one working tree (`git rev-parse --show-toplevel`; each worktree is its own) get a "Same folder as" warning and a notification.
 - `archived.json` holds chats hidden on this page (Claude Code and Antigravity have no archive command). It is git-ignored.
+- `phone.json` (git-ignored, absent by default) sends notifications through ntfy too: `{"topic": …, "server": …, "token": …, "full": false}`. By default only the brief line goes out (kind of notice and project or repository); `"full": true` sends the prompt or PR title as well.
 - `reviewed.json` holds chats you marked Reviewed or opened from the page: "tool:id" → the chat's last activity then. Ready for review stays cleared until the chat has newer activity. Git-ignored.

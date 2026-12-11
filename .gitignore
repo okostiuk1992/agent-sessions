@@ -2,3 +2,4 @@ server.log
 __pycache__/
 archived.json
 reviewed.json
+phone.json

@@ -9,6 +9,8 @@ import shlex
 import sqlite3
 import subprocess
 import time
+import threading
+import urllib.request
 from datetime import datetime
 from urllib.parse import quote
 
@@ -376,9 +378,41 @@ def find_agent(tool, sid, agent_id):
     return a, a.get("session")
 
 
-def notify(title, message):
+def notify(title, message, brief=""):
+    """A macOS notification; also to your phone when phone.json says so."""
     script = f"display notification {json.dumps(message)} with title {json.dumps(title)} sound name \"Glass\""
     subprocess.run(["osascript", "-e", script], check=False)
+    send_phone(title, message, brief)
+
+
+PHONE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone.json")
+
+
+def send_phone(title, message, brief):
+    """Send a notification through ntfy when phone.json names a topic:
+    {"topic": "…", "server": "https://ntfy.sh", "token": "…", "full": false}.
+    Off without the file. By default only the brief line goes out (the kind
+    of notice and the project or repository), no prompt, question or PR title;
+    "full": true sends what the Mac shows. Sent from a thread of its own, so
+    a slow network never holds the scan up. Returns that thread, or None."""
+    config = _read_json(PHONE_FILE) or {}
+    if not config.get("topic"):
+        return None
+    full = config.get("full") is True
+    data = json.dumps({"topic": config["topic"], "title": title if full else "Agent sessions",
+                       "message": message if full else brief or title}).encode()
+    headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {config['token']}"} if config.get("token") else {})}
+    request = urllib.request.Request(config.get("server", "https://ntfy.sh").rstrip("/"), data=data, headers=headers)
+
+    def post():
+        try:
+            urllib.request.urlopen(request, timeout=10).close()
+        except OSError as error:
+            print("phone notification:", error, flush=True)
+
+    thread = threading.Thread(target=post, daemon=True)
+    thread.start()
+    return thread
 
 
 _open_prs = None  # the watcher's latest open_pull_requests(); None until its first pass
@@ -400,11 +434,13 @@ PR_ALERTS = {"failing": "checks failing", "CHANGES_REQUESTED": "changes requeste
 
 
 def notices(sessions, prs):
-    """What deserves a notification now: key -> (title, message). A key that
-    was not there on the last pass is announced once."""
+    """What deserves a notification now: key -> (title, message, brief). The
+    brief line names only the kind of notice and the project or repository,
+    for phones. A key that was not there on the last pass is announced once."""
     found = {}
     for s in sessions:
         name = s["prompt"] or os.path.basename(s["cwd"])
+        where = os.path.basename(s["cwd"]) or HARNESSES[s["tool"]]
         # kind, the notice (empty: none), and what makes it new when it changes
         for kind, reason, detail in (("wait", s["waiting"], s["waiting"]),
                                      ("overlap", "Same files as another chat" if s["overlap"] else "", tuple(sorted(s["overlap"]))),
@@ -413,14 +449,16 @@ def notices(sessions, prs):
                                      ("stalled", "Stalled" if s["stalled"] else "", ""),
                                      ("review", "Ready for review" if s["review"] else "", s["review"])):
             if reason:
-                found[(s["tool"], s["id"], kind, detail)] = (f"{HARNESSES[s['tool']]}: {reason}", name)
+                brief = {"wait": "Waiting for you"}.get(kind, reason)
+                found[(s["tool"], s["id"], kind, detail)] = (f"{HARNESSES[s['tool']]}: {reason}", name, f"{brief} · {where}")
     for source, (text, _since) in health_problems().items():
-        found[("health", source)] = (f"Agent sessions cannot read {source}", text)
+        found[("health", source)] = (f"Agent sessions cannot read {source}", text, f"Cannot read {source}")
     # Your pull requests: CI starts failing, or a reviewer asks for changes.
     for pr, _chats in prs or []:
         for state in (pr["checks"], pr["review"]):
             if state in PR_ALERTS:
-                found[("pr", pr["repo"], pr["number"], state)] = (f"Pull request: {PR_ALERTS[state]}", f"{pr['repo']}#{pr['number']} {pr['title']}")
+                found[("pr", pr["repo"], pr["number"], state)] = (f"Pull request: {PR_ALERTS[state]}", f"{pr['repo']}#{pr['number']} {pr['title']}",
+                                                                  f"Pull request {PR_ALERTS[state]} · {pr['repo']}#{pr['number']}")
     return found
 
 
