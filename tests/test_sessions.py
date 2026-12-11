@@ -179,6 +179,24 @@ class SideSessions(unittest.TestCase):
         self.assertEqual((parent["children"], parent["review"]), (0, "Ready"))
 
 
+class SubAgents(unittest.TestCase):
+    def test_codex_spawned_agent_is_kept_guardian_check_is_not(self):
+        meta = {"id": "k", "cwd": "/w", "parent_thread_id": "p"}
+        spawned = m.parse_codex(transcript([codex("session_meta", **meta, thread_source="subagent", agent_nickname="Zeno",
+                                                  agent_role="reviewer", agent_path="/root/review_fix")]))
+        self.assertEqual((spawned["parent"], spawned["agent"], spawned["task"]), ("p", "Zeno · reviewer", "review fix"))
+        self.assertIsNone(m.parse_codex(transcript([codex("session_meta", **meta, thread_source="guardian_review")])))
+
+    def test_children_listed_under_parent_newest_first(self):
+        now = time.time()
+        parent = {"tool": "codex", "id": "p"}
+        kids = [{"parent": "p", "agent": "A", "task": "one", "ts": now - 50, "turn_open": False},
+                {"parent": "p", "agent": "B", "task": "two", "ts": now - 5, "turn_open": True, "mtime": now - 5},
+                {"parent": "gone", "agent": "C", "task": "", "ts": now, "turn_open": False}]
+        m.attach_agents([parent], kids, now)
+        self.assertEqual([(a["name"], a["running"]) for a in parent["agents"]], [("B", True), ("A", False)])
+
+
 class Checks(unittest.TestCase):
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}

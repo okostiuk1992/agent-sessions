@@ -193,7 +193,12 @@ def parse_codex(path):
             s["last"] = max(s.get("last", ""), d["timestamp"])
         if d.get("type") == "session_meta":
             if p.get("parent_thread_id"):
-                return None  # a sub-agent thread, not a chat of yours
+                if p.get("thread_source") != "subagent":
+                    return None  # an automatic check, such as a guardian review of an approval
+                # A sub-agent the chat spawned: listed under it. Its history starts as a copy of the parent's.
+                s["parent"] = p["parent_thread_id"]
+                s["agent"] = " · ".join(filter(None, [p.get("agent_nickname"), p.get("agent_role")]))
+                s["task"] = os.path.basename(p.get("agent_path") or "").replace("_", " ")
             s["id"], s["cwd"] = p.get("id", ""), p.get("cwd", "")
             s["branch"] = (p.get("git") or {}).get("branch") or ""
         elif d.get("type") == "turn_context":
@@ -294,14 +299,14 @@ def antigravity_sessions():
                 if os.path.exists(db + suffix):
                     shutil.copy(db + suffix, os.path.join(tmp, "s.db" + suffix))
             con = sqlite3.connect(os.path.join(tmp, "s.db"))
-            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status,raw_summary,not_fully_idle"
-                               " FROM conversation_summaries WHERE nesting_depth=0").fetchall()
+            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status,raw_summary,not_fully_idle,"
+                               "nesting_depth,parent_conversation_id,agent_name FROM conversation_summaries").fetchall()
             # One-shot runs of the agy command (agy -p "…"): started from the command line, with no
             # turn of yours after the prompt. They are jobs, not chats; only the app's file says so.
             headless.update(cid for cid, in con.execute("SELECT conversation_id FROM conversation_summaries"
                                                          " WHERE source='CORTEX_TRAJECTORY_SOURCE_CLI' AND last_user_input_step_index<0"))
             con.close()
-        for cid, title, preview, workspaces, updated, steps, status, raw, busy in rows:
+        for cid, title, preview, workspaces, updated, steps, status, raw, busy, depth, parent, agent in rows:
             try:
                 uris = json.loads(workspaces or "[]")
             except ValueError:
@@ -315,6 +320,8 @@ def antigravity_sessions():
                           "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
                           "question": approval_request(raw)}
             found[cid]["ask"] = "Waiting for your approval" if found[cid]["question"] else ""
+            if depth:  # a sub-agent the chat started: listed under it
+                found[cid].update(parent=parent, agent=agent or "sub-agent", task=title or preview or "")
     return [s for cid, s in found.items() if cid not in headless]
 
 
@@ -374,11 +381,14 @@ def all_sessions():
         # The file's time is only a first cut: apps append bookkeeping to old chats.
         if now - mtime <= RECENT and (session := _cached(path, parse)):
             ts = _epoch(session.get("last")) or mtime
-            sessions.append({**session, "ts": ts, "updated": _iso(ts), "mtime": mtime})
+            sessions.append({**session, "ts": ts, "updated": _iso(ts), "mtime": mtime, "path": path})
     try:
         sessions += [s for s in antigravity_sessions() if now - s["ts"] <= RECENT]
     except (OSError, sqlite3.Error, ValueError):
         pass
+    # Sub-agents are listed under the chat that started them, not as chats of their own.
+    children = [s for s in sessions if s.get("parent")]
+    sessions = [s for s in sessions if not s.get("parent")]
     records = desktop_records()
     archived = prune_hidden(hidden(), {f"{s['tool']}:{s['id']}" for s in sessions})
     for s in sessions:
@@ -400,6 +410,7 @@ def all_sessions():
         s["stalled"] = s["turn_open"] and not s["active"] and not s["waiting"]
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
+    attach_agents(sessions, children, now)
     hold_for_side_sessions(sessions, records)
     mark_overlaps(sessions)
     claimed = {}
@@ -457,6 +468,34 @@ def waiting_question(s):
         return ""
     last = _last_paragraph(s["messages"][-1][1])
     return "" if last == s["waiting"] else last
+
+
+def claude_agents(s, now):
+    """A Claude Code chat's sub-agents from the last day, from the .meta.json
+    the CLI writes beside each one's transcript under <session>/subagents."""
+    agents = []
+    for meta_path in glob.glob(os.path.join(s["path"][:-len(".jsonl")], "subagents", "*.meta.json")):
+        meta = _cached(meta_path, _read_json) or {}
+        log = meta_path[:-len(".meta.json")] + ".jsonl"
+        at = os.path.getmtime(log if os.path.exists(log) else meta_path)
+        if now - at <= RECENT:
+            agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
+                           "running": not meta.get("finished") and now - at <= STALE, "at": at})
+    return agents
+
+
+def attach_agents(sessions, children, now):
+    """Set s["agents"], newest first: Claude Code's from their files, and the
+    Codex and Antigravity sub-agent threads whose parent is the chat."""
+    by_id = {s["id"]: s for s in sessions}
+    for s in sessions:
+        s["agents"] = claude_agents(s, now) if s["tool"] == "claude" else []
+    for c in children:
+        if c["parent"] in by_id:
+            by_id[c["parent"]]["agents"].append({"name": c["agent"] or "sub-agent", "task": c.get("task", ""), "at": c["ts"],
+                                                  "running": c["turn_open"] and now - c.get("mtime", c["ts"]) <= STALE})
+    for s in sessions:
+        s["agents"].sort(key=lambda a: a["at"], reverse=True)
 
 
 def hold_for_side_sessions(sessions, records):
@@ -831,6 +870,16 @@ def _work_badge(w):
     return f"<span class=work title='{html.escape(files, quote=True)}'>{html.escape(where)}: {', '.join(parts)}</span>"
 
 
+def _agents_html(agents, shown=5):
+    """A chat's sub-agents, newest first, the running ones marked."""
+    lines = "".join(f"<div class=agent><span class='adot{' run' if a['running'] else ''}' title='{'Running' if a['running'] else 'Finished'}'></span>"
+                    f"<b>{html.escape(a['name'])}</b> {html.escape(a['task'])} <span class=muted>{datetime.fromtimestamp(a['at']):%H:%M}</span></div>"
+                    for a in agents[:shown])
+    if len(agents) > shown:
+        lines += f"<div class='agent muted'>+{len(agents) - shown} earlier</div>"
+    return f"<div class=agents>{lines}</div>" if lines else ""
+
+
 def _rows(sessions, in_project=False, group=""):
     """Table rows. Under a project heading the folder is not repeated, and a
     group's own state (such as Ready for review) is not repeated on each row."""
@@ -858,6 +907,7 @@ def _rows(sessions, in_project=False, group=""):
             labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
                        f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
         labels = f"<div class=labels>{labels}</div>" if labels else ""
+        labels += _agents_html(s["agents"])
         rows.append(
             f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
