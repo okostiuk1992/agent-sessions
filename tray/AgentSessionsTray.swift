@@ -3,6 +3,7 @@
 // with ⌥ (Option) held, its page opens in the browser. Opening the app yourself opens the page.
 // Built by the page's Settings (Startup card) into /Applications/Agent Sessions.app: state.build_menu_bar_app.
 import AppKit
+import UserNotifications
 
 let base = URL(string: "http://127.0.0.1:7340")!
 
@@ -22,7 +23,27 @@ struct Summary: Decodable {
     let problems: [String]
 }
 
-final class Tray: NSObject, NSApplicationDelegate {
+struct ChatRef: Decodable {
+    let tool: String
+    let id: String
+}
+
+struct Notice: Decodable {
+    let id: Int
+    let title: String
+    let message: String
+    let url: String
+    let chat: ChatRef?
+    let mac: Bool
+    let sound: Bool
+}
+
+struct Notices: Decodable {
+    let latest: Int
+    let notices: [Notice]
+}
+
+final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     var item: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -48,6 +69,10 @@ final class Tray: NSObject, NSApplicationDelegate {
         show(nil)
         refresh()
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self.refresh() }
+        // Mac notifications: shown by this app once you allow it, so a click opens the chat.
+        UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.pollNotices() }
     }
 
     func refresh() {
@@ -114,17 +139,70 @@ final class Tray: NSObject, NSApplicationDelegate {
             if let url = URL(string: chat.url, relativeTo: base) { NSWorkspace.shared.open(url) }
             return
         }
-        // The page's Open button: in the harness's own app (Terminal when the app cannot show it), and marked reviewed.
+        openInApp(tool: chat.tool, id: chat.id)
+    }
+
+    /// The page's Open button: the chat in its harness's own app (Terminal when the app cannot show it), marked reviewed.
+    func openInApp(tool: String, id: String) {
         var request = URLRequest(url: base.appendingPathComponent("open"))
         request.httpMethod = "POST"
         request.setValue(base.absoluteString, forHTTPHeaderField: "Origin")  // the page accepts actions only from itself
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         var form = URLComponents()
-        form.queryItems = [URLQueryItem(name: "tool", value: chat.tool), URLQueryItem(name: "id", value: chat.id), URLQueryItem(name: "where", value: "app")]
+        form.queryItems = [URLQueryItem(name: "tool", value: tool), URLQueryItem(name: "id", value: id), URLQueryItem(name: "where", value: "app")]
         request.httpBody = form.percentEncodedQuery?.data(using: .utf8)
         URLSession.shared.dataTask(with: request) { _, _, _ in
             DispatchQueue.main.async { self.refresh() }  // it is reviewed now: the menu drops it
         }.resume()
+    }
+
+    /// New notices for this Mac, every 3 s while you allow notifications; asking tells the page this app shows them now.
+    func pollNotices() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard settings.authorizationStatus == .authorized else { return }  // not allowed: the page keeps its own notifications
+            let last = UserDefaults.standard.integer(forKey: "lastNotice")
+            var parts = URLComponents(url: base.appendingPathComponent("notices"), resolvingAgainstBaseURL: false)!
+            parts.queryItems = [URLQueryItem(name: "mac", value: "1")] + (last > 0 ? [URLQueryItem(name: "after", value: String(last))] : [])
+            URLSession.shared.dataTask(with: parts.url!) { data, _, _ in
+                guard let data, let found = try? JSONDecoder().decode(Notices.self, from: data) else { return }  // the page is down
+                if last == 0 || found.latest < last {  // first time, or the page restarted: count from now
+                    UserDefaults.standard.set(found.latest, forKey: "lastNotice")
+                    return
+                }
+                for notice in found.notices where notice.id > UserDefaults.standard.integer(forKey: "lastNotice") {
+                    UserDefaults.standard.set(notice.id, forKey: "lastNotice")
+                    if notice.mac { self.post(notice) }
+                }
+            }.resume()
+        }
+    }
+
+    func post(_ notice: Notice) {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.body = notice.message
+        content.sound = notice.sound ? .default : nil
+        content.userInfo = ["url": notice.url, "tool": notice.chat?.tool ?? "", "id": notice.chat?.id ?? ""]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "notice-\(notice.id)", content: content, trigger: nil))
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        done([.banner, .list, .sound])  // show it even though this app counts as in front
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        let info = response.notification.request.content.userInfo
+        let tool = info["tool"] as? String ?? "", id = info["id"] as? String ?? "", path = info["url"] as? String ?? "/"
+        DispatchQueue.main.async {
+            if !tool.isEmpty {
+                self.openInApp(tool: tool, id: id)  // a chat: where you answer it
+            } else if let url = URL(string: path, relativeTo: base) {
+                NSWorkspace.shared.open(url)  // a pull request, or the page
+            }
+        }
+        done()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

@@ -433,27 +433,47 @@ def find_agent(tool, sid, agent_id):
     return a, a["session"]
 
 
-def notify(title, message, brief="", kind=None, url="/"):
-    """A macOS notification; also to your phone when phone.json says so, and
-    to open pages that turned browser notifications on (they read recent())."""
-    mac_alert(title, message, kind)
+def notify(title, message, brief="", kind=None, url="/", chat=None):
+    """A notification on this Mac, on your phone when phone.json says so, and
+    in open pages that turned browser notifications on (they read recent())."""
+    mac_alert(title, message, kind, url, chat)
     send_phone(title, message, brief, kind)
-    remember(title, message, kind, url)
 
 
-_recent = []  # the latest notices, for open pages: {id, at, title, message, kind, url}
+_recent = []  # the latest notices, for open pages and the menu bar app: {id, at, title, message, kind, url, chat, mac, sound}
 
 
-def remember(title, message, kind, url):
+def remember(title, message, kind, url, chat=None, mac=False, sound=False):
+    """Keep a notice for the pages and the app that read recent(). chat:
+    {"tool", "id"} when it is about one; mac and sound: whether this Mac shows it, with a sound."""
     _recent.append({"id": (_recent[-1]["id"] + 1) if _recent else int(time.time() * 1000), "at": time.time(),
-                    "title": title, "message": message, "kind": kind, "url": url})
+                    "title": title, "message": message, "kind": kind, "url": url, "chat": chat, "mac": mac, "sound": sound})
     del _recent[:-50]
+
+
+_mac_app_seen = 0.0  # when Agent Sessions.app last fetched notices to show on this Mac
+
+
+def note_mac_app():
+    """Agent Sessions.app fetched notices to show itself (allowed to notify).
+    While it keeps coming, it shows Mac notifications instead of osascript, so a click can open the chat."""
+    global _mac_app_seen
+    _mac_app_seen = time.time()
+
+
+def mac_app_listening(now=None):
+    return (now or time.time()) - _mac_app_seen <= 15  # it asks every 3 s
 
 
 def recent(after):
     """Notices newer than the id after; with no after, none, but the latest id to count from."""
     latest = _recent[-1]["id"] if _recent else 0
     return {"latest": latest, "notices": [n for n in _recent if after is not None and n["id"] > after]}
+
+
+def notice_chat(key):
+    """The chat a notice is about, {"tool", "id"}, or None for a pull request or a read problem."""
+    return None if key[0] in ("pr", "health") else {"tool": key[0], "id": key[1]}
 
 
 def notice_url(key):
@@ -538,17 +558,20 @@ def flush_phone(now=None):
 MAC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac.json")
 
 
-def mac_alert(title, message, kind=None):
-    """A macOS notification, unless mac.json turns them off or leaves this
-    kind out: {"off": true, "kinds": ["wait", "pr"], "sound": false}.
-    Absent: all kinds, with a sound. Returns whether one was shown."""
+def mac_alert(title, message, kind=None, url="/", chat=None):
+    """A notification on this Mac, unless mac.json turns them off or leaves
+    this kind out: {"off": true, "kinds": ["wait", "pr"], "sound": false}
+    (absent: all kinds, with a sound). Agent Sessions.app shows it while it
+    listens, so a click opens the chat; otherwise osascript does. Either way
+    the notice is kept for recent(). Returns whether this Mac shows it."""
     config = _read_json(MAC_FILE) or {}
-    if config.get("off") is True or (isinstance(config.get("kinds"), list) and kind and kind not in config["kinds"]):
-        return False
-    sound = "" if config.get("sound") is False else ' sound name "Glass"'
-    script = f"display notification {json.dumps(message)} with title {json.dumps(title)}{sound}"
-    subprocess.run(["osascript", "-e", script], check=False)  # best effort: a notification macOS refuses is not worth stopping for
-    return True
+    show = config.get("off") is not True and not (isinstance(config.get("kinds"), list) and kind and kind not in config["kinds"])
+    sound = config.get("sound") is not False
+    remember(title, message, kind, url, chat, mac=show, sound=sound)
+    if show and not mac_app_listening():
+        script = f"display notification {json.dumps(message)} with title {json.dumps(title)}{' sound name \"Glass\"' if sound else ''}"
+        subprocess.run(["osascript", "-e", script], check=False)  # best effort: a notification macOS refuses is not worth stopping for
+    return show
 
 
 def save_mac_settings(form):
@@ -681,7 +704,7 @@ def watch_for_waiting(interval=5):
                 if prs is not None and not had_prs:
                     seen |= {key for key in now if key[0] == "pr"}
                 for key in now.keys() - seen:
-                    notify(*now[key], kind=notice_kind(key), url=notice_url(key))
+                    notify(*now[key], kind=notice_kind(key), url=notice_url(key), chat=notice_chat(key))
             flush_phone()  # alerts held during quiet hours go out as one summary when they end
             seen, had_prs = set(now), prs is not None
         except Exception as error:  # keep watching whatever one pass hits

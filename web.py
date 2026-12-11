@@ -13,7 +13,7 @@ from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
 import state
 from state import (PHONE_KINDS, archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
-                   project_of, projects_of_chat, rank_projects, read_startup, summarize_status, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, save_startup_settings, send_phone, set_hidden, snapshot, transcript_version, version)
+                   project_of, projects_of_chat, rank_projects, read_startup, summarize_status, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, note_mac_app, resume_command, save_mac_settings, save_phone_settings, save_startup_settings, send_phone, set_hidden, snapshot, transcript_version, version)
 
 
 # --- Pages ----------------------------------------------------------------
@@ -611,7 +611,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, settings_page(qs))
         if url.path == "/summary":  # for the menu bar icon
             return self._send(200, json.dumps(summarize_status()), "application/json", [("Cache-Control", "no-store")])
-        if url.path == "/notices":  # for browser notifications: what came after the id the page saw last
+        if url.path == "/notices":  # for browser notifications and the menu bar app: what came after the id it saw last
+            if qs.get("mac") == "1":  # the menu bar app, allowed to notify: it shows this Mac's notifications now
+                note_mac_app()
             after = int(qs["after"]) if qs.get("after", "").isdigit() else None
             return self._send(200, json.dumps(recent(after)), "application/json", [("Cache-Control", "no-store")])
         if url.path == "/version":  # with tool and id: one chat's page
