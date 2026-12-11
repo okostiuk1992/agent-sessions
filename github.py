@@ -113,17 +113,18 @@ def my_open_prs():
     return keys
 
 
-def open_pull_requests(sessions):
-    """Your open pull requests: all of them on GitHub, plus any these chats
-    mention, each with the chats that mention it."""
-    chats = {key: [] for key in my_open_prs()}
-    for s in sessions:
-        for key in s["prs"]:
-            chats.setdefault(key, []).append(s)
+def my_logins():
+    """The logins of your gh accounts."""
+    global _accounts
+    if _accounts is None:
+        _accounts = _gh_accounts()
+    return set(_accounts)
+
+
+def pull_requests(keys):
+    """Each (repo, number)'s pull request, or None when no account can see it, in order."""
     with ThreadPoolExecutor(8) as pool:
-        found = list(pool.map(lambda key: (pull_request(*key), chats[key]), chats))
-    mine = [(pr, cs) for pr, cs in found if pr and pr["state"] == "open" and pr["author"] in _accounts]
-    return sorted(mine, key=lambda item: item[0]["updated"], reverse=True)
+        return list(pool.map(lambda key: pull_request(*key), keys))
 
 
 _today = (0, "", [])  # (fetched_at, day, pull requests)

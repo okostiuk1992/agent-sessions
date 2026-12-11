@@ -8,12 +8,6 @@ from datetime import datetime, timezone
 PORT = 7340
 
 
-RECENT = 24 * 3600  # show chats with activity in the last day
-
-
-STALE = 10 * 60  # an open turn with no writes for this long was interrupted, not running
-
-
 HARNESSES = {"claude": "Claude Code", "codex": "Codex", "agy": "Antigravity"}
 
 
@@ -42,11 +36,6 @@ def _cached(path, parse):
     return session
 
 
-def _lines(path):
-    with open(path, encoding="utf-8", errors="replace") as f:
-        yield from f
-
-
 def _epoch(stamp):
     """Seconds since 1970 for an ISO timestamp such as 2026-12-10T13:44:35.704Z, or None."""
     try:
@@ -57,9 +46,6 @@ def _epoch(stamp):
 
 def _iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat() if isinstance(value, (int, float)) else value
-
-
-IDLE = 60  # seconds without activity before a finished turn counts as finished
 
 
 def _read_json(path):

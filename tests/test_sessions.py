@@ -128,19 +128,19 @@ class Overlaps(unittest.TestCase):
     def test_same_title_chats_stay_apart(self):
         chats = [{"tool": "claude", "id": i, "title": "First", "prompt": "Same", "archived": False} for i in "abc"]
         edits = {"a": {"/r/x.py": 1}, "b": {"/r/x.py": 2}, "c": {"/r/x.py": 3}}
-        old = repos.outstanding_edits
-        repos.outstanding_edits = lambda s: edits[s["id"]]
-        self.addCleanup(setattr, repos, "outstanding_edits", old)
-        repos.mark_overlaps(chats)
+        old = state.outstanding_edits
+        state.outstanding_edits = lambda s: edits[s["id"]]
+        self.addCleanup(setattr, state, "outstanding_edits", old)
+        state.mark_overlaps(chats)
         self.assertEqual(sorted(chats[0]["overlap"]), ["claude:b", "claude:c"])
         self.assertEqual(chats[0]["overlap"]["claude:b"], {"title": "Same", "files": ["/r/x.py"]})
 
     def test_forked_copy_of_one_edit_is_not_an_overlap(self):
         chats = [{"tool": "claude", "id": i, "title": i, "prompt": i, "archived": False} for i in "ab"]
-        old = repos.outstanding_edits
-        repos.outstanding_edits = lambda s: {"/r/x.py": 5}
-        self.addCleanup(setattr, repos, "outstanding_edits", old)
-        repos.mark_overlaps(chats)
+        old = state.outstanding_edits
+        state.outstanding_edits = lambda s: {"/r/x.py": 5}
+        self.addCleanup(setattr, state, "outstanding_edits", old)
+        state.mark_overlaps(chats)
         self.assertEqual(chats[0]["overlap"], {})
 
 
@@ -330,13 +330,13 @@ class UnclaimedWork(unittest.TestCase):
     def test_change_goes_to_the_chat_active_after_it(self):
         now = time.time()
         repo = {"root": "/r", "branch": "b", "dirty": set(), "unpushed": {"a.py", "mine.py"}, "committed": {"a.py": now - 600, "mine.py": now - 600}}
-        old = repos.repo_state
-        repos.repo_state = lambda cwd: repo
-        self.addCleanup(setattr, repos, "repo_state", old)
+        old = state.repo_state
+        state.repo_state = lambda cwd: repo
+        self.addCleanup(setattr, state, "repo_state", old)
         idle = {"tool": "agy", "id": "i", "cwd": "/r", "archived": False, "ts": now - 86000, "work": []}
         codex_chat = {"tool": "codex", "id": "c", "cwd": "/r", "archived": False, "ts": now - 500, "work": []}
         later = {"tool": "claude", "id": "l", "cwd": "/r", "archived": False, "ts": now, "work": []}
-        repos.assign_unclaimed([later, idle, codex_chat], {"/r": {"mine.py"}}, now)
+        state.assign_unclaimed([later, idle, codex_chat], {"/r": {"mine.py"}}, now)
         self.assertEqual(idle["work"], [])
         self.assertEqual(codex_chat["work"], [{"root": "/r", "branch": "b", "dirty": [], "unpushed": ["a.py"]}])
         self.assertEqual(later["work"], [])
@@ -426,7 +426,7 @@ class Archive(unittest.TestCase):
         self.assertEqual(state.prune_hidden(state.hidden(), {"claude:a"}), {"claude:a": 0})  # still on the page: kept
 
     def test_prune_drops_only_old_and_gone(self):
-        day = time.time() - common.RECENT - 60
+        day = time.time() - state.RECENT - 60
         keys = {"claude:old-gone": day, "claude:old-here": day, "claude:new": time.time()}
         kept = state.prune_hidden(keys, {"claude:old-here"})
         self.assertEqual(sorted(kept), ["claude:new", "claude:old-here"])

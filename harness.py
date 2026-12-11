@@ -11,7 +11,7 @@ import tempfile
 from datetime import datetime
 from urllib.parse import unquote
 
-from common import HOME, RECENT, STALE, _cached, _epoch, _iso, _lines, _read_json
+from common import HOME, _cached, _epoch, _iso, _read_json
 
 
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
@@ -21,6 +21,11 @@ EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
 PATCH_FILE = re.compile(r"^\*\*\* (?:Update|Add|Delete) File: (.+?)\s*$", re.M)
+
+
+def _lines(path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        yield from f
 
 
 def _text(content):
@@ -395,8 +400,7 @@ def antigravity_sessions():
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
                           "pending": [],
                           "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
-                          "question": approval_request(raw)}
-            found[cid]["ask"] = "Waiting for your approval" if found[cid]["question"] else ""
+                          "approval": approval_request(raw)}
             found[cid]["created"] = _created(raw)
             if depth:  # a sub-agent the chat started: listed under it
                 found[cid].update(parent=parent, agent=agent or "sub-agent", task=title or preview or "")
@@ -413,19 +417,19 @@ AGENT_TOOLS = {"Agent", "Task", "SendMessage", "spawn_agent", "wait", "wait_agen
 QUESTION_TOOLS = {"AskUserQuestion", "ExitPlanMode", "request_user_input"}
 
 
-def claude_agents(s, now):
-    """A Claude Code chat's sub-agents from the last day, from the .meta.json
-    the CLI writes beside each one's transcript under <session>/subagents."""
+def claude_agents(s):
+    """A Claude Code chat's sub-agents, from the .meta.json the CLI writes
+    beside each one's transcript under <session>/subagents: name, task,
+    whether it finished, and when its transcript last changed."""
     agents = []
     for meta_path in glob.glob(os.path.join(s["path"][:-len(".jsonl")], "subagents", "*.meta.json")):
         meta = _cached(meta_path, _read_json) or {}
         log = meta_path[:-len(".meta.json")] + ".jsonl"
         at = os.path.getmtime(log if os.path.exists(log) else meta_path)
-        if now - at <= RECENT:
-            agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
-                           "running": not meta.get("finished") and now - at <= STALE, "at": at,
-                           "id": os.path.basename(log)[len("agent-"):-len(".jsonl")], "log": log if os.path.exists(log) else "",
-                           "tokens": (_cached(log, functools.partial(parse_claude, sidechain=True)) or {}).get("tokens", {}) if os.path.exists(log) else {}})
+        agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
+                       "finished": meta.get("finished") is True, "at": at,
+                       "id": os.path.basename(log)[len("agent-"):-len(".jsonl")], "log": log if os.path.exists(log) else "",
+                       "tokens": (_cached(log, functools.partial(parse_claude, sidechain=True)) or {}).get("tokens", {}) if os.path.exists(log) else {}})
     return agents
 
 

@@ -14,10 +14,10 @@ import urllib.request
 from datetime import datetime
 from urllib.parse import quote
 
-from common import FAILED, PROBLEMS, HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
+from common import FAILED, PROBLEMS, HARNESSES, HOME, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
-from repos import assign_unclaimed, commits_today, github_repos, main_repo, mark_overlaps, repo_state, unpushed_work, worktrees
-from github import open_pull_requests, prs_today
+from repos import commits_today, github_repos, main_repo, repo_state, worktrees
+from github import my_logins, my_open_prs, prs_today, pull_requests
 
 
 # --- Archive --------------------------------------------------------------
@@ -156,6 +156,15 @@ def all_sessions():
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
 
 
+RECENT = 24 * 3600  # show chats with activity in the last day
+
+
+STALE = 10 * 60  # an open turn with no writes for this long was interrupted, not running
+
+
+IDLE = 60  # seconds without activity before a finished turn counts as finished
+
+
 STATUSES = ("waiting", "stalled", "active", "review", "idle")  # what a chat is doing; the first that applies wins
 
 
@@ -214,7 +223,9 @@ def attach_agents(sessions, children, now):
     Codex and Antigravity sub-agent threads whose parent is the chat."""
     by_id = {s["id"]: s for s in sessions}
     for s in sessions:
-        s["agents"] = claude_agents(s, now) if s["tool"] == "claude" else []
+        s["agents"] = []
+        if s["tool"] == "claude":  # the last day's; one still unfinished and written to lately runs
+            s["agents"] = [{**a, "running": not a["finished"] and now - a["at"] <= STALE} for a in claude_agents(s) if now - a["at"] <= RECENT]
     for c in children:
         if c["parent"] in by_id:
             by_id[c["parent"]]["agents"].append({"name": c["agent"] or "sub-agent", "task": c.get("task", ""), "at": c["ts"],
@@ -337,6 +348,8 @@ def waiting_reason(s, now, record=None):
         return "Asked you a question"
     if s.get("ask"):
         return s["ask"]
+    if s.get("approval"):  # Antigravity holds a step for you to allow
+        return "Waiting for your approval"
     if record is not None:
         return desktop_waiting(record)
     last = s["messages"][-1] if s["messages"] else None
@@ -667,13 +680,26 @@ def watch_for_waiting(interval=5):
         time.sleep(interval)
 
 
+def collect_open_prs(sessions):
+    """Your open pull requests: all of them on GitHub, plus any these chats
+    mention, each with the chats that mention it, newest update first."""
+    chats = {key: [] for key in my_open_prs()}
+    for s in sessions:
+        for key in s["prs"]:
+            chats.setdefault(key, []).append(s)
+    mine = my_logins()
+    found = zip(pull_requests(list(chats)), chats.values())
+    return sorted([(pr, cs) for pr, cs in found if pr and pr["state"] == "open" and pr["author"] in mine],
+                  key=lambda item: item[0]["updated"], reverse=True)
+
+
 def watch_prs(interval=30):
     """Keep your open pull requests fresh. Apart from the chat scan: a lookup
     can take seconds and must not hold the chats up."""
     global _open_prs, _prs_today
     while True:
         try:
-            _open_prs = open_pull_requests([s for s in snapshot() if not s["archived"]])
+            _open_prs = collect_open_prs([s for s in snapshot() if not s["archived"]])
             _prs_today = prs_today()
         except Exception as error:
             print("prs:", error)
@@ -709,6 +735,112 @@ def project_of(s):
 def projects_of_chat(s):
     """Every project a chat belongs to: its folder's, and any it left unpushed work in."""
     return {project_of(s), *(main_repo(w["root"]) for w in s["work"])}
+
+
+# --- Work attribution: which uncommitted or unpushed files are whose ---------
+EDIT_SLACK = 120  # seconds between an agent's edit call and the write landing on disk
+
+
+def unpushed_work(s):
+    """Per repository, the files this chat edited that are still uncommitted
+    or committed but not pushed. A file only counts while it is still this
+    chat's work: not changed on disk since the chat's last edit, and, for
+    commits, the chat was on the branch they are on."""
+    repos = {}
+    for path, (edited_at, branch, edit_cwd) in s["edited"].items():
+        full = _full_path(s, path)
+        state = repo_state(os.path.dirname(full))
+        if not state or not full.startswith(state["root"] + os.sep):
+            continue
+        relative = os.path.relpath(full, state["root"])
+        entry = repos.setdefault(state["root"], {"root": state["root"], "branch": state["branch"], "dirty": [], "unpushed": []})
+        if relative in state["dirty"] and _unchanged_since(full, edited_at):
+            entry["dirty"].append(relative)
+        if relative in state["unpushed"] and _same_branch(state, branch, edit_cwd):
+            entry["unpushed"].append(relative)
+    return [r for r in repos.values() if r["dirty"] or r["unpushed"]]
+
+
+def _full_path(s, path):
+    return os.path.normpath(path if os.path.isabs(path) else os.path.join(s["cwd"] or HOME, path))
+
+
+def outstanding_edits(s):
+    """The files this chat edited that still have uncommitted or unpushed
+    changes, whoever made them, on the branch the chat edited them on:
+    full path -> time of the chat's last edit."""
+    found = {}
+    for path, (edited_at, branch, edit_cwd) in s["edited"].items():
+        full = _full_path(s, path)
+        state = repo_state(os.path.dirname(full))
+        if not state or not full.startswith(state["root"] + os.sep):
+            continue
+        if os.path.relpath(full, state["root"]) in state["dirty"] | state["unpushed"] and _same_branch(state, branch, edit_cwd):
+            found[full] = edited_at
+    return found
+
+
+def _same_branch(state, branch, edit_cwd):
+    """Whether an edit recorded on branch may be part of state's current
+    branch. The recorded branch is the chat folder's, so it only tells us
+    something about that repository's own files."""
+    edit_repo = repo_state(edit_cwd) if edit_cwd else None
+    same_repo = edit_repo and edit_repo["root"] == state["root"]
+    known = branch not in ("", "HEAD")  # HEAD: Claude could not tell the branch
+    return not same_repo or not known or branch == state["branch"]
+
+
+def mark_overlaps(sessions):
+    """Set s["overlap"]: other chat ("tool:id") -> {"title", "files"}, the files both chats edited whose
+    changes are still not pushed, so two agents may be overwriting each other.
+    The same edit time in both is one edit copied into a forked chat."""
+    editors = {}
+    for s in sessions:
+        s["overlap"] = {}
+        if not s["archived"]:
+            for full, at in outstanding_edits(s).items():
+                editors.setdefault(full, []).append((s, at))
+    for full, chats in editors.items():
+        for s, at in chats:
+            for other, other_at in chats:
+                if other is not s and other_at != at:
+                    entry = s["overlap"].setdefault(f"{other['tool']}:{other['id']}", {"title": other["prompt"] or "(no prompt)", "files": []})
+                    entry["files"].append(full.replace(HOME, "~"))
+
+
+def _unchanged_since(full, edited_at):
+    try:
+        return os.path.getmtime(full) <= edited_at + EDIT_SLACK
+    except OSError:
+        return True  # a deleted file: nothing newer to blame
+
+
+def assign_unclaimed(sessions, claimed, now):
+    """Harnesses miss edits: Antigravity reports none, and Codex none it makes
+    through shell scripts. A change no chat claims goes to the chat in that
+    repository whose last activity came first at or after the change (a
+    file's modification time; for a committed file, its latest unpushed
+    commit's time). The chat whose activity followed the change most likely
+    made it; one idle since before it cannot have."""
+    by_root = {}
+    for s in sessions:
+        state = repo_state(s["cwd"]) if s["cwd"] and not s["archived"] else None
+        if state:
+            by_root.setdefault(state["root"], []).append(s)
+    for root, chats in by_root.items():
+        state, taken = repo_state(root), claimed.get(root, set())
+        chats.sort(key=lambda c: c["ts"])
+        for kind, files in (("dirty", state["dirty"]), ("unpushed", state["unpushed"])):
+            for f in sorted(files - taken):
+                path = os.path.join(root, f)
+                at = state["committed"].get(f, now) if kind == "unpushed" else os.path.getmtime(path) if os.path.exists(path) else now
+                owner = next((c for c in chats if c["ts"] >= at - EDIT_SLACK), None)
+                if owner:
+                    entry = next((w for w in owner["work"] if w["root"] == root), None)
+                    if not entry:
+                        entry = {"root": root, "branch": state["branch"], "dirty": [], "unpushed": []}
+                        owner["work"].append(entry)
+                    entry[kind].append(f)
 
 
 def work_projects(s):
