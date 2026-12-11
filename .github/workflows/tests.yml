@@ -13,3 +13,10 @@ jobs:
         with:
           python-version: "3.13"
       - run: python -m unittest discover tests -v
+  menu-bar-app:  # the Swift files are only built on your Mac otherwise: compile them here too
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swiftc -O tray/AgentSessionsTray.swift -o AgentSessions
+      - run: swiftc -typecheck tray/make_icon.swift
