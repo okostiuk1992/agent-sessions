@@ -84,7 +84,7 @@ def github_repos(project):
     """The GitHub repositories ("owner/repo", lowercased) a project's git
     remotes point at. SSH host aliases such as github.com-work count."""
     folder = os.path.expanduser(project)
-    remotes = _git(folder, "remote", "-v") if os.path.isdir(folder) else None
+    remotes = _git(folder, "remote", "-v") if repo_state(folder) else None  # a chat's folder need not be a repository
     return {m.lower() for m in REMOTE_REPO.findall(remotes or "")}
 
 

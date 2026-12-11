@@ -340,12 +340,13 @@ class Health(unittest.TestCase):
         state.check_health(time.time())
         self.assertIn("1 git command failed", state._health["git"][0])
 
-    def test_worktrees_and_commits_skip_a_folder_that_is_no_repository(self):
+    def test_git_reads_skip_a_folder_that_is_no_repository(self):
         saved = dict(repos.GIT_FAILURES)
         self.addCleanup(lambda: (repos.GIT_FAILURES.clear(), repos.GIT_FAILURES.update(saved)))
         repos.GIT_FAILURES.clear()
         self.assertEqual(state.list_worktrees([tempfile.mkdtemp()], []), [])
         self.assertEqual(repos.commits_today(tempfile.mkdtemp()), [])
+        self.assertEqual(repos.github_repos(tempfile.mkdtemp()), set())
         self.assertEqual(repos.GIT_FAILURES, {})
 
     def test_broken_settings_file_is_not_absent(self):
