@@ -1,0 +1,109 @@
+"""Rendered pages: every tab, a chat and a sub-agent, on fixed sample data.
+Run: python3 -m unittest discover tests"""
+import os
+import sys
+import time
+import unittest
+from html.parser import HTMLParser
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import state, web  # noqa: E402
+
+NOW = time.time()
+VOID = {"meta", "input", "br", "img", "hr", "link"}
+
+
+def chat(id, prompt, **extra):
+    """A chat as the snapshot holds it, idle and with nothing to show unless extra says so."""
+    return {"tool": "claude", "id": id, "prompt": prompt, "title": f"first {prompt}", "cwd": "/nowhere/app", "models": ["claude-test"],
+            "ts": NOW - 300, "updated": "2026-12-11T09:00:00+00:00", "active": False, "waiting": "", "question": "", "review": "",
+            "stalled": False, "children": 0, "archived": False, "work": [], "overlap": {}, "agents": [],
+            "messages": [("user", prompt, "2026-12-11T09:00:00Z"), ("assistant", "**Done.**\n\n- one\n- two", "2026-12-11T09:01:00Z")], **extra}
+
+
+SAMPLE = [
+    chat("a", "busy one", active=True, agents=[{"name": "reviewer", "task": "check it", "running": True, "at": NOW, "id": "x", "log": "", "session": None}]),
+    chat("w", "asks one", waiting="Asked you a question", question="Which repo?\n  • api", ts=NOW - 3600),
+    chat("r", "ready one", review="Finished: 2 files changed"),
+    chat("u", "unpushed one", work=[{"root": "/nowhere/app", "branch": "main", "dirty": ["a.py"], "unpushed": []}]),
+    chat("h", "hidden one", archived=True),
+    chat("o", "other project one", cwd="/nowhere/web"),
+]
+PR = {"repo": "org/app", "number": 7, "url": "https://github.com/org/app/pull/7", "title": "Fix <it>", "state": "open", "draft": False,
+      "author": "me", "updated": "2026-12-11T08:00:00Z", "branch": "fix", "checks": "failing", "review": "CHANGES_REQUESTED"}
+
+
+class Balanced(HTMLParser):
+    """Fails on a closing tag that does not match the open one, or tags left open."""
+    def __init__(self):
+        super().__init__()
+        self.stack = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        assert self.stack and self.stack[-1] == tag, f"</{tag}> closes <{self.stack[-1] if self.stack else None}>"
+        self.stack.pop()
+
+
+def check(test, html):
+    parser = Balanced()
+    parser.feed(html)
+    test.assertEqual(parser.stack, [], "tags left open")
+    return html
+
+
+class Pages(unittest.TestCase):
+    def setUp(self):
+        self.saved = state._snapshot, state._open_prs
+        state._snapshot, state._open_prs = [dict(c) for c in SAMPLE], [(dict(PR), [SAMPLE[0]])]
+
+    def tearDown(self):
+        state._snapshot, state._open_prs = self.saved
+
+    def tab(self, group, project=""):
+        return check(self, web.index_page(group, project))
+
+    def test_every_tab_renders(self):
+        expect = {"active": ["busy one", "asks one", "reviewer"], "all": ["busy one", "ready one", "unpushed one"],
+                  "waiting": ["asks one", "Which repo?", "class=since"], "review": ["ready one", "Reviewed"],
+                  "work": ["unpushed one", "1 uncommitted"], "prs": ["Fix &lt;it&gt;", "checks failing", "changes requested"],
+                  "archived": ["hidden one", "Unarchive"]}
+        for group, words in expect.items():
+            page = self.tab(group)
+            for word in words:
+                self.assertIn(word, page, f"{group} tab lacks {word!r}")
+
+    def test_tab_counts_leave_archived_out(self):
+        page = self.tab("all")
+        self.assertIn(">All <span class=muted>5</span>", page)
+        self.assertNotIn("hidden one", page)
+
+    def test_project_filter_with_nothing_offers_all_projects(self):
+        page = self.tab("review", "/nowhere/web")
+        self.assertIn("No chats ready for review for", page)
+        self.assertIn("Show all projects", page)
+        self.assertNotIn("ready one", page)
+
+    def test_chat_page(self):
+        page = check(self, web.session_page(state._snapshot[0]))
+        self.assertIn("<b>Done.</b>", page)
+        self.assertIn("Open in Claude", page)
+
+    def test_sub_agent_page(self):
+        sub = chat("x", "check it", messages=[("user", "check it", ""), ("tool", "Bash git diff", ""), ("assistant", "No findings.", "")])
+        page = check(self, web.session_page(sub, parent=state._snapshot[0], agent=SAMPLE[0]["agents"][0]))
+        self.assertIn("reviewer: check it", page)
+        self.assertIn("1 tool call", page)
+        self.assertNotIn("Open in Claude", page)
+
+    def test_version_follows_what_pages_show(self):
+        before = state.version()
+        state._snapshot[1]["waiting"] = ""
+        self.assertNotEqual(before, state.version())
+
+
+if __name__ == "__main__":
+    unittest.main()
