@@ -17,10 +17,13 @@ HOME = os.path.expanduser("~")
 _cache = {}  # path -> (mtime, session)
 FAILED = {}  # path -> (source, error): files whose latest read failed, for the page's health notice
 PROBLEMS = {}  # source -> what fails there now (a database, GitHub), set and cleared by each try
-SOURCES = {"parse_claude": "Claude Code", "parse_codex": "Codex", "_read_json": "Claude desktop app"}
+READ = set()  # paths _cached read during the current scan; the health notice counts failures among these
 
 
-def _cached(path, parse):
+def _cached(path, parse, source):
+    """parse(path), kept until the file changes. A failure is recorded in FAILED
+    under source (such as "Codex"), so the page warns instead of showing less."""
+    READ.add(path)
     mtime = os.path.getmtime(path)
     hit = _cache.get(path)
     if hit and hit[0] == mtime:
@@ -30,8 +33,7 @@ def _cached(path, parse):
         FAILED.pop(path, None)
     except Exception as error:  # a harness changed its format, or the file is cut short
         session = None
-        name = getattr(getattr(parse, "func", parse), "__name__", "")
-        FAILED[path] = (SOURCES.get(name, name), f"{type(error).__name__}: {error}")
+        FAILED[path] = (source, f"{type(error).__name__}: {error}")
     _cache[path] = (mtime, session)
     return session
 
@@ -48,9 +50,25 @@ def _iso(value):
     return datetime.fromtimestamp(value, timezone.utc).isoformat() if isinstance(value, (int, float)) else value
 
 
+def _load_json(path):
+    """A JSON file's contents; raises when it cannot be read, for _cached to record."""
+    with open(path) as f:
+        return json.load(f)
+
+
 def _read_json(path):
+    """One of this page's own files (settings, marks): its contents, or None
+    when it does not exist (the defaults apply). One that exists but cannot
+    be read is recorded in PROBLEMS, so a broken file does not pass for absent."""
+    name = f"its file {os.path.basename(path)}"
+    if not os.path.exists(path):
+        PROBLEMS.pop(name, None)
+        return None
     try:
         with open(path) as f:
-            return json.load(f)
-    except (OSError, ValueError):
+            data = json.load(f)
+    except (OSError, ValueError) as error:
+        PROBLEMS[name] = f"{type(error).__name__}: {error}"
         return None
+    PROBLEMS.pop(name, None)
+    return data

@@ -14,9 +14,9 @@ import urllib.request
 from datetime import datetime
 from urllib.parse import quote
 
-from common import FAILED, PROBLEMS, HARNESSES, HOME, _cache, _cached, _epoch, _iso, _read_json
+from common import FAILED, PROBLEMS, READ, HARNESSES, HOME, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
-from repos import commits_today, github_repos, main_repo, repo_state, worktrees
+from repos import GIT_FAILURES, GIT_TTL, commits_today, github_repos, main_repo, repo_state, worktrees
 from github import my_logins, my_open_prs, prs_today, pull_requests
 
 
@@ -101,13 +101,14 @@ def archive(s):
 def all_sessions():
     """Chats with activity in the last day, archived ones marked, newest first. Machinist jobs are left out."""
     now = time.time()
+    READ.clear()  # this scan's reads decide which failures the health notice counts
     sessions = []
     files = [(p, parse_claude) for p in glob.glob(os.path.join(HOME, ".claude/projects/*/*.jsonl"))]
     files += [(p, parse_codex) for p in glob.glob(os.path.join(HOME, ".codex/sessions/**/*.jsonl"), recursive=True)]
     for path, parse in files:
         mtime = os.path.getmtime(path)
         # The file's time is only a first cut: apps append bookkeeping to old chats.
-        if now - mtime <= RECENT and (session := _cached(path, parse)):
+        if now - mtime <= RECENT and (session := _cached(path, parse, "Claude Code" if parse is parse_claude else "Codex")):
             ts = _epoch(session.get("last")) or mtime
             sessions.append({**session, "ts": ts, "updated": _iso(ts), "mtime": mtime, "path": path})
     try:
@@ -115,7 +116,7 @@ def all_sessions():
         PROBLEMS.pop("Antigravity", None)
     except (OSError, sqlite3.Error, ValueError) as error:  # a schema change, or the database is busy
         PROBLEMS["Antigravity"] = f"summaries unreadable: {type(error).__name__}: {error}"
-    check_health({path for path, _ in files if now - os.path.getmtime(path) <= RECENT}, now)
+    check_health(now)
     # Sub-agents are listed under the chat that started them, not as chats of their own.
     children = [s for s in sessions if s["parent"]]
     runs = [s for s in sessions if s["review_run"] and not s["parent"]]
@@ -260,17 +261,20 @@ REVIEW_NAMES = {"codex": "Codex review", "agy": "Antigravity review"}
 _health = {}  # source -> (what fails, since when)
 
 
-def check_health(paths, now):
+def check_health(now):
     """Set _health from this scan: per source, files whose latest read failed
     (of those scanned) and other failures (a database, GitHub), each with the
     time it started. The page warns instead of silently showing less."""
     global _health
     failed = {}
     for path, (source, error) in list(FAILED.items()):
-        if path in paths:
+        if path in READ:
             failed.setdefault(source, []).append(error)
     current = {source: f"{len(errors)} file{'s' if len(errors) != 1 else ''} unreadable ({errors[0]})" for source, errors in failed.items()}
     current.update(PROBLEMS)
+    git = [error for when, error in list(GIT_FAILURES.values()) if now - when <= 3 * GIT_TTL]
+    if git:
+        current["git"] = f"{len(git)} git command{'s' if len(git) != 1 else ''} failed ({git[0]})"
     _health = {source: (text, _health.get(source, (None, now))[1]) for source, text in current.items()}
 
 
@@ -425,7 +429,7 @@ def find_agent(tool, sid, agent_id):
     if not a:
         return None, None
     if a["log"]:  # Claude Code: the sub-agent's own transcript, all sidechain lines
-        return a, _cached(a["log"], functools.partial(parse_claude, sidechain=True))
+        return a, _cached(a["log"], functools.partial(parse_claude, sidechain=True), "Claude Code")
     return a, a["session"]
 
 

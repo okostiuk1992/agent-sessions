@@ -139,15 +139,21 @@ def prs_today():
         return _today[2]
     if _accounts is None:
         _accounts = _gh_accounts()
-    found = {}
+    found, failed = {}, []
     for token in _accounts.values():
         for flag, what in (("--created", "opened"), ("--merged-at", "merged")):
             result = _gh_run(["gh", "search", "prs", "--author", "@me", flag, f">={day}", "--limit", "100",
                               "--json", "repository,number,title,url"], env={**os.environ, "GH_TOKEN": token})
+            if result.returncode:
+                failed.append((result.stderr.strip().splitlines() or ["?"])[-1])
             for d in json.loads(result.stdout) if result.returncode == 0 else []:
                 pr = found.setdefault((d["repository"]["nameWithOwner"], d["number"]), {
                     "repo": d["repository"]["nameWithOwner"], "number": d["number"], "title": d["title"], "url": d["url"],
                     "opened": False, "merged": False})
                 pr[what] = True
+    if failed:  # the Today tab would miss pull requests: say so
+        PROBLEMS["GitHub (today's pull requests)"] = f"search failed: {failed[0]}"
+    else:
+        PROBLEMS.pop("GitHub (today's pull requests)", None)
     _today = (time.time(), day, sorted(found.values(), key=lambda pr: (pr["repo"], pr["number"])))
     return _today[2]

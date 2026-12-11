@@ -11,7 +11,7 @@ import tempfile
 from datetime import datetime
 from urllib.parse import unquote
 
-from common import HOME, _cached, _epoch, _iso, _read_json
+from common import HOME, _cached, _epoch, _iso, _load_json
 
 
 PR_URL = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)")
@@ -424,13 +424,13 @@ def claude_agents(s):
     whether it finished, and when its transcript last changed."""
     agents = []
     for meta_path in glob.glob(os.path.join(s["path"][:-len(".jsonl")], "subagents", "*.meta.json")):
-        meta = _cached(meta_path, _read_json) or {}
+        meta = _cached(meta_path, _load_json, "Claude Code") or {}  # unreadable: recorded, and listed without its name and task
         log = meta_path[:-len(".meta.json")] + ".jsonl"
         at = os.path.getmtime(log if os.path.exists(log) else meta_path)
         agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
                        "finished": meta.get("finished") is True, "at": at,
                        "id": os.path.basename(log)[len("agent-"):-len(".jsonl")], "log": log if os.path.exists(log) else "",
-                       "tokens": (_cached(log, functools.partial(parse_claude, sidechain=True)) or {}).get("tokens", {}) if os.path.exists(log) else {}})
+                       "tokens": (_cached(log, functools.partial(parse_claude, sidechain=True), "Claude Code") or {}).get("tokens", {}) if os.path.exists(log) else {}})
     return agents
 
 
@@ -439,7 +439,7 @@ def desktop_records():
     records = {}
     pattern = os.path.join(HOME, "Library/Application Support/Claude/claude-code-sessions/*/*/local_*.json")
     for path in sorted(glob.glob(pattern), key=os.path.getmtime):
-        record = _cached(path, _read_json)
+        record = _cached(path, _load_json, "Claude desktop app")
         if record:
             for key in (record.get("cliSessionId"), record.get("lastAssistantCliSessionId")):
                 if key:

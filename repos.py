@@ -16,9 +16,24 @@ GIT_TTL = 60  # seconds to keep a repository's git status
 _git_cache = {}  # cwd -> (fetched_at, state or None)
 
 
-def _git(cwd, *args):
-    result = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
-    return result.stdout if result.returncode == 0 else None
+GIT_FAILURES = {}  # (folder, command) -> (when, error): git commands that failed, for the health notice
+
+
+def _git(cwd, *args, expected=False):
+    """git's output, or None when it fails. expected: a failure is an answer
+    (not a repository, no upstream, no email set), not a problem to record."""
+    key = (cwd, " ".join(args[:2]))
+    try:
+        result = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=10)
+    except subprocess.TimeoutExpired:
+        GIT_FAILURES[key] = (time.time(), f"git {args[0]} timed out in {cwd}")
+        return None
+    if result.returncode == 0:
+        GIT_FAILURES.pop(key, None)
+        return result.stdout
+    if not expected:
+        GIT_FAILURES[key] = (time.time(), f"git {args[0]} in {cwd}: {(result.stderr.strip().splitlines() or ['?'])[-1]}")
+    return None
 
 
 def repo_state(cwd):
@@ -28,15 +43,15 @@ def repo_state(cwd):
     if hit and time.time() - hit[0] < GIT_TTL:
         return hit[1]
     state = None
-    root = _git(cwd, "rev-parse", "--show-toplevel") if os.path.isdir(cwd) else None
+    root = _git(cwd, "rev-parse", "--show-toplevel", expected=True) if os.path.isdir(cwd) else None
     if root:
         root = root.strip()
         status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all") or ""
         dirty = {entry[3:] for entry in status.split("\0") if len(entry) > 3}
         # Unpushed: commits on this branch missing from its upstream, or from every remote branch when it has none.
-        upstream = _git(root, "rev-parse", "--abbrev-ref", "@{u}")
+        upstream = _git(root, "rev-parse", "--abbrev-ref", "@{u}", expected=True)
         log = ["log", "@{u}..HEAD"] if upstream else ["log", "HEAD", "--not", "--remotes"]
-        commits = _git(root, *log, "--format=%H %ct", "--name-only") or ""
+        commits = _git(root, *log, "--format=%H %ct", "--name-only", expected=not upstream) or ""  # no upstream may mean no commits yet
         # Newest commit first: a file's first sighting is its latest unpushed commit, whose time is kept.
         hashes, committed, at = [], {}, 0
         for line in filter(None, commits.splitlines()):
@@ -85,7 +100,7 @@ def commits_today(folder):
     if hit and hit[1] == day and time.time() - hit[0] < GIT_TTL:
         return hit[2]
     commits = []
-    email = (_git(folder, "config", "user.email") or "").strip() if os.path.isdir(folder) else ""
+    email = (_git(folder, "config", "user.email", expected=True) or "").strip() if os.path.isdir(folder) else ""
     if email:
         log = _git(folder, "log", "--exclude=refs/stash", "--all", "--no-merges", f"--since={day}T00:00:00",
                    f"--author={email}", "--format=%h%x09%ct%x09%s") or ""
@@ -119,7 +134,7 @@ def worktrees(main):
         if not entry["missing"]:
             entry["dirty"] = len([e for e in (_git(path, "status", "--porcelain", "-z") or "").split("\0") if e])
             entry["unpushed"] = len((_git(path, "log", "HEAD", "--not", "--remotes", "--format=%h") or "").split())
-            entry["at"] = int((_git(path, "log", "-1", "--format=%ct") or "0").strip() or 0)
+            entry["at"] = int((_git(path, "log", "-1", "--format=%ct", expected=True) or "0").strip() or 0)  # none: no commits yet
         found.append(entry)
     _worktrees[main] = (time.time(), found)
     return found

@@ -312,18 +312,42 @@ class Prompts(unittest.TestCase):
 class Health(unittest.TestCase):
     def test_failed_read_is_reported_until_it_reads(self):
         path = transcript([codex("event_msg", type="task_started")])  # no session_meta: an unknown format
-        self.assertIsNone(common._cached(path, harness.parse_codex))
+        common.READ.clear()
+        saved = dict(repos.GIT_FAILURES)
+        self.addCleanup(lambda: (repos.GIT_FAILURES.clear(), repos.GIT_FAILURES.update(saved)))
+        repos.GIT_FAILURES.clear()  # this test is about files
+        self.assertIsNone(common._cached(path, harness.parse_codex, "Codex"))
         self.assertEqual(common.FAILED[path][0], "Codex")
-        state.check_health({path}, 1000)
+        state.check_health(1000)
         self.assertIn("1 file unreadable (ValueError", state._health["Codex"][0])
         self.assertEqual(state.health_problems(1030), {})  # under a minute: maybe a file mid-write
         self.assertIn("Codex", state.health_problems(1061))
         with open(path, "w") as f:
             f.write(json.dumps(codex("session_meta", id="x", cwd="/w")))
         os.utime(path, (2000, 2000))
-        common._cached(path, harness.parse_codex)
-        state.check_health({path}, 2000)
+        common._cached(path, harness.parse_codex, "Codex")
+        state.check_health(2000)
         self.assertEqual(state._health, {})
+
+    def test_failed_git_command_is_reported(self):
+        saved = dict(repos.GIT_FAILURES)
+        self.addCleanup(lambda: (repos.GIT_FAILURES.clear(), repos.GIT_FAILURES.update(saved)))
+        repos.GIT_FAILURES.clear()
+        folder = tempfile.mkdtemp()
+        self.assertIsNone(repos._git(folder, "rev-parse", "--show-toplevel", expected=True))  # not a repository: an answer
+        self.assertEqual(repos.GIT_FAILURES, {})
+        self.assertIsNone(repos._git(folder, "status", "--porcelain"))
+        state.check_health(time.time())
+        self.assertIn("1 git command failed", state._health["git"][0])
+
+    def test_broken_settings_file_is_not_absent(self):
+        path = os.path.join(TMP.name, "phone-broken.json")
+        with open(path, "w") as f:
+            f.write("{not json")
+        self.addCleanup(common.PROBLEMS.pop, "its file phone-broken.json", None)
+        self.assertIsNone(common._read_json(path))
+        self.assertIn("its file phone-broken.json", common.PROBLEMS)
+        self.assertIsNone(common._read_json(os.path.join(TMP.name, "absent.json")))  # absent: defaults, no problem
 
 
 class UnclaimedWork(unittest.TestCase):
