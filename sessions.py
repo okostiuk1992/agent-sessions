@@ -398,6 +398,7 @@ def all_sessions():
         s["stalled"] = s["turn_open"] and not s["active"] and not s["waiting"]
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
+    hold_for_side_sessions(sessions, records)
     mark_overlaps(sessions)
     claimed = {}
     for s in sessions:
@@ -454,6 +455,23 @@ def waiting_question(s):
         return ""
     last = _last_paragraph(s["messages"][-1][1])
     return "" if last == s["waiting"] else last
+
+
+def hold_for_side_sessions(sessions, records):
+    """Set s["children"], how many side sessions a Claude desktop chat started
+    are still working (their record's spawnedFrom names it). Such a chat is
+    not ready for review yet, whatever its own last turn said."""
+    record = lambda s: (records.get(s["id"]) or {}) if s["tool"] == "claude" else {}
+    by_local = {record(s).get("sessionId"): s for s in sessions if record(s)}
+    for s in sessions:
+        s["children"] = 0
+    for s in sessions:
+        parent = by_local.get((record(s).get("spawnedFrom") or {}).get("sessionId"))
+        if parent and s["active"]:
+            parent["children"] += 1
+    for s in sessions:
+        if s["children"]:
+            s["review"] = ""
 
 
 def finished_with_edits(s, now):
@@ -822,6 +840,8 @@ def _rows(sessions, in_project=False, group=""):
         first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
         wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
+        if s["children"]:
+            wait += f"<span class=kids>{s['children']} side session{'s' if s['children'] != 1 else ''} working</span>"
         if s["stalled"] and group != "stalled":
             wait += "<span class=stall title='The turn never finished and nothing has been written for 10 minutes'>Stalled</span>"
         if s["review"] and group != "review":

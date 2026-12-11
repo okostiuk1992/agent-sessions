@@ -167,6 +167,18 @@ class Projects(unittest.TestCase):
         self.assertEqual(out, m.project_html("~/code/<app>"))  # same colour every time
 
 
+class SideSessions(unittest.TestCase):
+    def test_parent_waits_for_working_child(self):
+        parent = {"tool": "claude", "id": "p", "active": False, "review": "Ready"}
+        child = {"tool": "claude", "id": "c", "active": True, "review": ""}
+        records = {"p": {"sessionId": "local_p"}, "c": {"sessionId": "local_c", "spawnedFrom": {"sessionId": "local_p"}}}
+        m.hold_for_side_sessions([parent, child], records)
+        self.assertEqual((parent["children"], parent["review"]), (1, ""))
+        parent["review"], child["active"] = "Ready", False
+        m.hold_for_side_sessions([parent, child], records)
+        self.assertEqual((parent["children"], parent["review"]), (0, "Ready"))
+
+
 class Checks(unittest.TestCase):
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}

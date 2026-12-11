@@ -43,3 +43,4 @@ table.md{width:auto;table-layout:auto;margin:6px 0 10px;font-size:13px}table.md 
 .times{white-space:nowrap}.times span{display:inline-block;width:30px;opacity:.7}
 .empty{color:var(--muted);padding:28px 0;text-align:center}.empty a{color:#9d8ff7;margin-left:6px}.empty .pname{color:#e6e7eb}
 #collapse{flex:none}.bar .muted{flex:1;align-self:center}
+.kids{color:#86b6f6;margin-right:8px}.kids::before{content:"◌ "}
