@@ -12,13 +12,37 @@ A local page (port 7340) for Claude Code, Codex and Antigravity chats from the l
 | `state.py` | What each chat is doing, the snapshot, notifications, watcher loops |
 | `web.py` | Pages, Markdown, the HTTP handler; CSS and JavaScript in `static/` |
 
-Dependencies run one way: `common` ← `harness`, `repos`, `github` ← `state` ← `web` ← `sessions`. Read `state._open_prs` through the module: the PR thread replaces it.
+Dependencies run one way: `common` ← `harness`, `repos`, `github` ← `state` ← `web` ← `sessions`. `tests/test_architecture.py` enforces it; a new module needs a layer there. Layers:
+
+- `sessions`: entry point and wiring.
+- `web`: interface. Thin handlers and rendering.
+- `state`: application logic.
+- `harness`, `repos`, `github`: adapters to files, `git` and `gh`. They do not import each other.
+- `common`: cross-cutting helpers only.
+
+Read `state._open_prs` through the module: the PR thread replaces it.
 
 - Python standard library only. External commands: `git`, `gh`, `osascript`, `open`.
 - Test: `python3 -m unittest discover tests`; GitHub Actions (`.github/workflows/tests.yml`) runs them on every push. Pipe the output only after checking the exit status: `cmd | tail` hides a failure from `&&`.
 - `tests/test_pages.py` renders every tab, a chat and a sub-agent on sample data and checks the HTML is balanced.
 - Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
 - The server restarts itself (same process, `os.execv`) within a second of a change to any `*.py` file or `static/`, once the new code imports; until then the old code keeps serving. `server.log` says which.
+
+## Architecture and code rules
+
+- Put each piece of logic in the module that owns it (table above). `common` holds only truly cross-cutting constants and helpers, not harness, git or page logic.
+- Keep the web layer thin: `web.py` renders pages and translates requests and responses; it does not own workflows such as notifications or archiving. Put new file, database, `git` or `gh` reads in `harness`, `repos`, `github` or `state`, and call them from `web.py`.
+- An adapter (`harness`, `repos`, `github`) reads one source. It holds no policy such as when a chat waits or which alert goes out: that belongs in `state`.
+- Split code when it has more than one reason to change, not because it is long.
+- Name functions `<verb>_<subject>` for one specific operation (`mark_reviewed`, not `handle_chat`); do not add `*_service` / `*_manager` modules or catch-all helpers.
+- Validate external data where it enters: harness files, the Antigravity database, `git`/`gh` output, request parameters, browser storage. Past that point, trust the shapes this code produces; do not add duplicate shape checks or defaults for fields that are always set.
+- Keep error handling that has a purpose. Remove a guard only after you trace its producer and consumers. Do not add fallbacks that hide failures; record failed reads in `common.FAILED` / `common.PROBLEMS`. A read that fails must not look like an empty result; a real empty result still works.
+- Page JavaScript in `static/` trusts the responses of this server's own endpoints (`/version`, `/notices`). Do not add shape checks there; fix the producer instead.
+- Keep queries and commands apart. A query (`snapshot`, `find`, `recent`, `version`) does not change state; caching its result is fine. A command uses a mutation verb (`archive`, `mark_reviewed`, `save_mac_settings`) and owns the change. It may return its outcome.
+- Make best-effort steps explicit: when a failure is ignored on purpose (a notification that does not send), say so in a comment and record it where it matters.
+- Prefer one state value (a string such as `"waiting"`, `"review"`) over several boolean flags.
+- Prefer small, explicit functions. Accept local duplication when it keeps the code clear; add an abstraction only for a second real caller.
+- Do not change the JSON file formats (`archived.json`, `reviewed.json`, `mac.json`, `phone.json`) or page URLs unless the change asks for it.
 
 ## Where the data comes from
 
