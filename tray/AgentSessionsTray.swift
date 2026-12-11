@@ -20,9 +20,14 @@ struct Summary: Decodable {
 }
 
 final class Tray: NSObject, NSApplicationDelegate {
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    var item: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // A full menu bar puts a new item behind the notch. Ask for a place near the right edge the first time;
+        // macOS keeps the place you ⌘-drag it to afterwards.
+        UserDefaults.standard.register(defaults: ["NSStatusItem Preferred Position AgentSessions": 120])
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = "AgentSessions"
         item.button?.image = NSImage(systemSymbolName: "bubble.left.and.bubble.right", accessibilityDescription: "Agent sessions")
         item.button?.imagePosition = .imageLeading
         show(nil)
