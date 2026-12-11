@@ -63,6 +63,7 @@ class Pages(unittest.TestCase):
 
     def tearDown(self):
         state._snapshot, state._open_prs = self.saved
+        state._prs_today = []
 
     def tab(self, group, project=""):
         return check(self, web.index_page(group, project))
@@ -94,6 +95,15 @@ class Pages(unittest.TestCase):
         page = self.tab("active")
         self.assertIn("Cannot read Antigravity since", page)
         self.assertNotIn("Cannot read Codex", page)
+
+    def test_today_tab_per_project(self):
+        state._prs_today = [{"repo": "org/elsewhere", "number": 9, "title": "Merged <fix>", "url": "https://github.com/org/elsewhere/pull/9",
+                             "opened": True, "merged": True}]
+        page = self.tab("today")
+        self.assertIn("busy one", page)
+        self.assertIn("1 PR opened, 1 merged", page)
+        self.assertIn("#9 Merged &lt;fix&gt;", page)
+        self.assertIn("2.5M tokens", page)
 
     def test_tab_counts_leave_archived_out(self):
         page = self.tab("all")

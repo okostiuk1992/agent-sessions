@@ -15,7 +15,7 @@ from urllib.parse import quote
 from common import FAILED, PROBLEMS, HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
 from repos import assign_unclaimed, mark_overlaps, repo_state, unpushed_work
-from github import open_pull_requests
+from github import open_pull_requests, prs_today
 
 
 # --- Archive --------------------------------------------------------------
@@ -384,6 +384,7 @@ def notify(title, message):
 _open_prs = None  # the watcher's latest open_pull_requests(); None until its first pass
 
 
+_prs_today = []  # the PR thread's latest prs_today()
 _snapshot = None  # the watcher's latest all_sessions()
 
 
@@ -449,10 +450,11 @@ def watch_for_waiting(interval=5):
 def watch_prs(interval=30):
     """Keep your open pull requests fresh. Apart from the chat scan: a lookup
     can take seconds and must not hold the chats up."""
-    global _open_prs
+    global _open_prs, _prs_today
     while True:
         try:
             _open_prs = open_pull_requests([s for s in snapshot() if not s["archived"]])
+            _prs_today = prs_today()
         except Exception as error:
             print("prs:", error)
         time.sleep(interval)

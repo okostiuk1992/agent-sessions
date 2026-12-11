@@ -1,5 +1,6 @@
 """Git: what each chat left uncommitted or unpushed, files two chats both edited, worktrees and GitHub remotes."""
 import functools
+from datetime import datetime
 import re
 import os
 import subprocess
@@ -175,3 +176,27 @@ def github_repos(project):
     folder = os.path.expanduser(project)
     remotes = _git(folder, "remote", "-v") if os.path.isdir(folder) else None
     return {m.lower() for m in REMOTE_REPO.findall(remotes or "")}
+
+
+_commits = {}  # repository folder -> (fetched_at, day, commits)
+
+
+def commits_today(folder):
+    """Your commits made today (local date) in the repository at folder, on
+    any branch, merges and stashes left out, newest first: [{hash, at,
+    subject, pushed}]. Pushed: on some remote branch."""
+    day = datetime.now().strftime("%Y-%m-%d")
+    hit = _commits.get(folder)
+    if hit and hit[1] == day and time.time() - hit[0] < GIT_TTL:
+        return hit[2]
+    commits = []
+    email = (_git(folder, "config", "user.email") or "").strip() if os.path.isdir(folder) else ""
+    if email:
+        log = _git(folder, "log", "--exclude=refs/stash", "--all", "--no-merges", f"--since={day}T00:00:00",
+                   f"--author={email}", "--format=%h%x09%ct%x09%s") or ""
+        local = set((_git(folder, "log", "--exclude=refs/stash", "--all", "--not", "--remotes", "--format=%h") or "").split())
+        for line in log.splitlines():
+            short, at, subject = line.split("\t", 2)
+            commits.append({"hash": short, "at": int(at), "subject": subject, "pushed": short not in local})
+    _commits[folder] = (time.time(), day, commits)
+    return commits

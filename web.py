@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
-from repos import github_repos, main_repo, repo_state
+from repos import commits_today, github_repos, main_repo, repo_state
 import state
 from state import archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
 
@@ -255,8 +255,55 @@ LISTS = {
 }
 
 
-EMPTY_FILTERED = {"active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+EMPTY_FILTERED = {"today": "activity today", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
                   "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
+
+
+def _today_html(chats, project):
+    """What happened today, per project: the chats, your commits (marked
+    when not pushed), your pull requests opened or merged, and tokens."""
+    days = {}
+    for s in chats:
+        days.setdefault(project_of(s), {"chats": [], "prs": []})["chats"].append(s)
+    for pr in state._prs_today:  # read live: the pull request thread replaces it
+        home = next((p for p in days if pr["repo"].lower() in github_repos(p)), None) or (None if project else pr["repo"])
+        if home:
+            days.setdefault(home, {"chats": [], "prs": []})["prs"].append(pr)
+    sections, totals = [], {"chats": 0, "commits": 0, "local": 0, "opened": 0, "merged": 0, "tokens": 0}
+    for name, day in days.items():
+        folder = os.path.expanduser(name)
+        day["commits"] = commits_today(folder) if folder.startswith("/") else []
+        day["tokens"] = sum((s.get("tokens_today") or [0])[0] for s in day["chats"])
+        day["latest"] = max([s["ts"] for s in day["chats"]] + [c["at"] for c in day["commits"]], default=0)
+    for name, day in sorted(days.items(), key=lambda item: item[1]["latest"], reverse=True):
+        commits, prs = day["commits"], day["prs"]
+        local = sum(not c["pushed"] for c in commits)
+        counts = {"chats": len(day["chats"]), "commits": len(commits), "local": local, "opened": sum(p["opened"] for p in prs),
+                  "merged": sum(p["merged"] for p in prs), "tokens": day["tokens"]}
+        for k, n in counts.items():
+            totals[k] += n
+        chats_html = "".join(f"<div class=day-item><span class='tag {s['tool']}'>{s['tool']}</span> <a href='/s?tool={s['tool']}&id={quote(s['id'])}'>"
+                             f"{html.escape(s['prompt'] or s['title'] or '(no prompt)')}</a> <span class=muted>{datetime.fromtimestamp(s['ts']):%H:%M}</span></div>"
+                             for s in sorted(day["chats"], key=lambda s: s["ts"], reverse=True))
+        commits_html = "".join(f"<div class=day-item><code>{c['hash']}</code> {html.escape(c['subject'])} <span class=muted>{datetime.fromtimestamp(c['at']):%H:%M}"
+                               f"{'' if c['pushed'] else ' · not pushed'}</span></div>" for c in commits)
+        prs_html = "".join(f"<div class=day-item><a href='{html.escape(p['url'], quote=True)}' target=_blank>#{p['number']} {html.escape(p['title'])}</a>"
+                           f"{' <span class=tag>opened</span>' if p['opened'] else ''}{' <span class=tag>merged</span>' if p['merged'] else ''}</div>" for p in prs)
+        body = "".join(f"<div class=day-list><h4>{label}</h4>{items}</div>" for label, items in
+                       (("Chats", chats_html), ("Your commits", commits_html), ("Your pull requests", prs_html)) if items)
+        sections.append(_project_section("today", name, len(day["chats"]), f"<div class=day>{_day_summary(counts)}{body}</div>"))
+    return f"<p class=day-total>{_day_summary(totals)}</p>{''.join(sections)}" if sections else ""
+
+
+def _day_summary(n):
+    parts = [f"{n['chats']} chat{'s' if n['chats'] != 1 else ''}"]
+    if n["commits"]:
+        parts.append(f"{n['commits']} commit{'s' if n['commits'] != 1 else ''}" + (f" ({n['local']} not pushed)" if n["local"] else ""))
+    if n["opened"] or n["merged"]:
+        parts.append(f"{n['opened']} PR{'s' if n['opened'] != 1 else ''} opened, {n['merged']} merged")
+    if n["tokens"]:
+        parts.append(f"{_count(n['tokens'])} tokens")
+    return f"<div class=day-summary>{' · '.join(parts)}</div>"
 
 
 def index_page(group, project=""):
@@ -277,11 +324,14 @@ def index_page(group, project=""):
     prs = prs if prs is None or not project else \
         [(pr, chats) for pr, chats in prs if pr["repo"].lower() in github_repos(project)
          or any(project in projects_of_chat(c) for c in chats)]
-    if group not in ("active", "prs", "archived", *LISTS):
+    if group not in ("active", "prs", "today", "archived", *LISTS):
         group = "active"
+    day = datetime.now().strftime("%Y-%m-%d")
+    day_chats = [s for s in everything if datetime.fromtimestamp(s["ts"]).strftime("%Y-%m-%d") == day]
     tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"] or s["stalled"]) for s in sessions))]
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
+    tabs.append(("today", "Today", len(day_chats)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     # Waiting and Ready for review stand out with a coloured badge while they hold chats.
@@ -296,6 +346,8 @@ def index_page(group, project=""):
         groups = _pr_table(prs)
     elif group == "archived":
         groups = _group("Archived", archived, "archived", heading=False)
+    elif group == "today":
+        groups = _today_html(day_chats, project)
     else:
         label, pick, projects_of, empty = LISTS[group]
         groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"

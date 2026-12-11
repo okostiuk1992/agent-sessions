@@ -1,5 +1,6 @@
 """Your pull requests on GitHub, through the gh CLI and each of your accounts."""
 import json
+from datetime import datetime
 import os
 import subprocess
 import time
@@ -123,3 +124,29 @@ def open_pull_requests(sessions):
         found = list(pool.map(lambda key: (pull_request(*key), chats[key]), chats))
     mine = [(pr, cs) for pr, cs in found if pr and pr["state"] == "open" and pr["author"] in _accounts]
     return sorted(mine, key=lambda item: item[0]["updated"], reverse=True)
+
+
+_today = (0, "", [])  # (fetched_at, day, pull requests)
+
+
+def prs_today():
+    """Your pull requests opened or merged today (local date), across your
+    accounts: [{repo, number, title, url, opened, merged}]."""
+    global _accounts, _today
+    day = datetime.now().strftime("%Y-%m-%d")
+    if _today[1] == day and time.time() - _today[0] < PR_TTL:
+        return _today[2]
+    if _accounts is None:
+        _accounts = _gh_accounts()
+    found = {}
+    for token in _accounts.values():
+        for flag, what in (("--created", "opened"), ("--merged-at", "merged")):
+            result = _gh_run(["gh", "search", "prs", "--author", "@me", flag, f">={day}", "--limit", "100",
+                              "--json", "repository,number,title,url"], env={**os.environ, "GH_TOKEN": token})
+            for d in json.loads(result.stdout) if result.returncode == 0 else []:
+                pr = found.setdefault((d["repository"]["nameWithOwner"], d["number"]), {
+                    "repo": d["repository"]["nameWithOwner"], "number": d["number"], "title": d["title"], "url": d["url"],
+                    "opened": False, "merged": False})
+                pr[what] = True
+    _today = (time.time(), day, sorted(found.values(), key=lambda pr: (pr["repo"], pr["number"])))
+    return _today[2]
