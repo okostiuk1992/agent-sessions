@@ -499,6 +499,18 @@ class Notices(unittest.TestCase):
         state.flush_phone(datetime(2026, 12, 12, 9, 0)).join(5)
         self.assertEqual(got[-1][0]["message"], "While quiet: 2 Waiting for you")
 
+    def test_recent_notices_for_open_pages(self):
+        saved = list(state._recent)
+        self.addCleanup(lambda: state._recent.__setitem__(slice(None), saved))
+        state._recent.clear()
+        self.assertEqual(state.recent(None), {"latest": 0, "notices": []})
+        state.remember("Codex: Waiting", "Fix it?", "wait", state.notice_url(("codex", "c 1", "wait", "")))
+        state.remember("Pull request: checks failing", "o/r#7", "pr", state.notice_url(("pr", "o/r", 7, "failing")))
+        first = state._recent[0]["id"]
+        self.assertEqual(state.recent(None)["notices"], [])  # a page that saw nothing yet counts from now
+        self.assertEqual([n["url"] for n in state.recent(first - 1)["notices"]], ["/s?tool=codex&id=c%201", "https://github.com/o/r/pull/7"])
+        self.assertEqual(len(state.recent(first)["notices"]), 1)
+
     def test_quiet_hours_cross_midnight(self):
         from datetime import datetime
         night = {"quiet": ["22:00", "08:00"]}

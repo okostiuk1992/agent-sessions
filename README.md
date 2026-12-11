@@ -38,6 +38,8 @@ To get them on your phone too, open **Settings** (⚙ in the header), set an ntf
 
 Only the kind of alert and the project go out, unless you add `"full": true`. `kinds` and `quiet` are optional.
 
+Settings can also turn on **browser notifications**: while a tab of the page is open, the browser shows each alert, and a click opens its chat or pull request.
+
 ## Working on it
 
 See `CLAUDE.md`: where each harness keeps its data, the module layout, and the rules the page uses. Tests: `python3 -m unittest discover tests` (also run on every push). The server reloads itself when code changes.

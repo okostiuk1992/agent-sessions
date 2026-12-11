@@ -133,6 +133,8 @@ class Pages(unittest.TestCase):
         self.assertEqual(json.load(open(state.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk"})  # token kept
         page = check(self, web.settings_page({"saved": "1"}))
         self.assertIn("value='agent-x1'", page)
+        self.assertIn("Browser notifications", page)
+        self.assertIn("class=bn-kind value=wait", page)
         self.assertIn("Saved.", page)
         self.assertNotIn("tk", page.split("Access token")[1][:200])  # the token is never shown
         self.assertIn("server must be", state.save_phone_settings({**form, "server": ["http://example.com"]}))

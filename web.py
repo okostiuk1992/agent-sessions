@@ -13,7 +13,7 @@ from common import HARNESSES, HOME, PORT, _epoch, _read_json
 from harness import _title
 from repos import commits_today, github_repos, main_repo, repo_state, worktrees
 import state
-from state import PHONE_KINDS, archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, resume_command, save_phone_settings, send_phone, set_hidden, snapshot, version
+from state import PHONE_KINDS, archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, recent, resume_command, save_phone_settings, send_phone, set_hidden, snapshot, version
 
 
 # --- Pages ----------------------------------------------------------------
@@ -28,6 +28,10 @@ with open(os.path.join(STATIC, "page.js")) as _f:
     JS = _f.read()
 
 
+with open(os.path.join(STATIC, "notify.js")) as _f:
+    NOTIFY_JS = f"<script>{_f.read()}</script>"
+with open(os.path.join(STATIC, "settings.js")) as _f:
+    SETTINGS_JS = f"<script>{_f.read()}</script>"
 with open(os.path.join(STATIC, "chat.js")) as _f:
     CHAT_JS = f"<script>{_f.read()}</script>"
 
@@ -37,7 +41,7 @@ with open(os.path.join(STATIC, "collapse.js")) as _f:
 
 
 def page(title, body):
-    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{body}</main></body></html>"
+    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{body}</main>{NOTIFY_JS}</body></html>"
 
 
 ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on this page (Claude Code has no archive command)",
@@ -383,7 +387,16 @@ Anyone who knows the topic can read it on a public server: make it long and rand
 <input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}'> to <input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}'>,
 then send one summary</label>
 <div class=actions><button>Save</button><button formaction=/settings/test class=alt>Save and send a test</button></div>
-</form>"""
+</form>
+<div class=settings>
+<h2>Browser notifications</h2>
+<p class=muted>While a tab of this page is open, this browser shows each alert; click one to open its chat or pull request.
+The choice is kept in this browser only. Notifications on this Mac stay as they are.</p>
+<p id=bn-state class=saved></p>
+<div class=actions><button type=button id=bn-on>Turn on</button><button type=button id=bn-off class=alt>Turn off</button>
+<button type=button id=bn-test class=alt>Send a test</button></div>
+<h3>Show these in the browser</h3>{''.join(f"<label class=check><input type=checkbox class=bn-kind value={k}> {html.escape(label)}</label>" for k, label in PHONE_KINDS.items())}
+</div>{SETTINGS_JS}"""
     return page("Settings", body)
 
 
@@ -618,6 +631,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
         if url.path == "/settings":
             return self._send(200, settings_page(qs))
+        if url.path == "/notices":  # for browser notifications: what came after the id the page saw last
+            after = int(qs["after"]) if qs.get("after", "").isdigit() else None
+            return self._send(200, json.dumps(recent(after)), "application/json", [("Cache-Control", "no-store")])
         if url.path == "/version":  # with tool and id: one chat's page
             s = (find_agent(qs.get("tool"), qs.get("id"), qs["agent"])[1] if "agent" in qs else find(qs.get("tool"), qs.get("id"))) if "id" in qs else None
             digest = chat_version(s) if s else "gone" if "id" in qs else version()

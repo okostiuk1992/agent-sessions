@@ -378,11 +378,35 @@ def find_agent(tool, sid, agent_id):
     return a, a.get("session")
 
 
-def notify(title, message, brief="", kind=None):
-    """A macOS notification; also to your phone when phone.json says so."""
+def notify(title, message, brief="", kind=None, url="/"):
+    """A macOS notification; also to your phone when phone.json says so, and
+    to open pages that turned browser notifications on (they read recent())."""
     script = f"display notification {json.dumps(message)} with title {json.dumps(title)} sound name \"Glass\""
     subprocess.run(["osascript", "-e", script], check=False)
     send_phone(title, message, brief, kind)
+    remember(title, message, kind, url)
+
+
+_recent = []  # the latest notices, for open pages: {id, at, title, message, kind, url}
+
+
+def remember(title, message, kind, url):
+    _recent.append({"id": (_recent[-1]["id"] + 1) if _recent else int(time.time() * 1000), "at": time.time(),
+                    "title": title, "message": message, "kind": kind, "url": url})
+    del _recent[:-50]
+
+
+def recent(after):
+    """Notices newer than the id after; with no after, none, but the latest id to count from."""
+    latest = _recent[-1]["id"] if _recent else 0
+    return {"latest": latest, "notices": [n for n in _recent if after is not None and n["id"] > after]}
+
+
+def notice_url(key):
+    """Where a notice leads: the chat's page, the pull request, or the page itself."""
+    if key[0] == "pr":
+        return f"https://github.com/{key[1]}/pull/{key[2]}"
+    return "/" if key[0] == "health" else f"/s?tool={key[0]}&id={quote(key[1])}"
 
 
 PHONE_KINDS = {"wait": "A chat waits for you", "review": "A chat is ready for review", "stalled": "A chat stalled",
@@ -564,7 +588,7 @@ def watch_for_waiting(interval=5):
                 if prs is not None and not had_prs:
                     seen |= {key for key in now if key[0] == "pr"}
                 for key in now.keys() - seen:
-                    notify(*now[key], kind=notice_kind(key))
+                    notify(*now[key], kind=notice_kind(key), url=notice_url(key))
             flush_phone()  # alerts held during quiet hours go out as one summary when they end
             seen, had_prs = set(now), prs is not None
         except Exception as error:  # keep watching whatever one pass hits
