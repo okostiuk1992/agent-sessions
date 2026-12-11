@@ -1038,13 +1038,15 @@ def build_menu_bar_app():
 
 def summarize_status():
     """For the menu bar icon: chats by status, the ones to look at (waiting,
-    stalled, ready for review; at most 15), and lasting read problems."""
+    stalled, ready for review; at most 15), every one of those by "tool:id"
+    (the app clears notifications that no longer apply), and lasting read problems."""
     chats = [s for s in snapshot() if not s["archived"]]
     order = ("waiting", "stalled", "review")
     look = sorted((s for s in chats if s["status"] in order), key=lambda s: (order.index(s["status"]), s["ts"]))
     return {"counts": {status: sum(s["status"] == status for s in chats) for status in STATUSES},
             "chats": [{"tool": s["tool"], "id": s["id"], "status": s["status"], "detail": s["detail"], "prompt": s["prompt"] or s["title"] or "(no prompt)",
                        "project": os.path.basename(project_of(s)), "url": f"/s?tool={s['tool']}&id={quote(s['id'])}"} for s in look[:15]],
+            "statuses": {f"{s['tool']}:{s['id']}": s["status"] for s in look},
             "problems": [f"Cannot read {source}" for source in health_problems()]}
 
 

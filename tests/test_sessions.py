@@ -378,6 +378,7 @@ class Startup(unittest.TestCase):
         self.assertEqual((summary["counts"]["waiting"], summary["counts"]["review"]), (1, 1))
         self.assertEqual([c["url"] for c in summary["chats"]], ["/s?tool=codex&id=b", "/s?tool=codex&id=a"])
         self.assertEqual((summary["chats"][0]["tool"], summary["chats"][0]["id"]), ("codex", "b"))  # the menu opens it in its app
+        self.assertEqual(summary["statuses"]["codex:b"], summary["chats"][0]["status"])
 
 
 class UnclaimedWork(unittest.TestCase):

@@ -21,6 +21,7 @@ struct Chat: Decodable {
 struct Summary: Decodable {
     let counts: [String: Int]
     let chats: [Chat]
+    let statuses: [String: String]  // "tool:id" -> status, for every chat waiting, stalled or ready for review
     let problems: [String]
 }
 
@@ -134,6 +135,7 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
             finish(menu)
             return
         }
+        clearStale(summary)
         let waiting = summary.counts["waiting", default: 0], stalled = summary.counts["stalled", default: 0]
         let review = summary.counts["review", default: 0]
         // A badge on the icon: amber with the count while chats wait for you, else a red dot (stalled) or a green one (ready).
@@ -255,9 +257,26 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         content.title = notice.title
         content.body = notice.message
         content.sound = notice.sound ? .default : nil
-        content.userInfo = ["url": notice.url, "tool": notice.chat?.tool ?? "", "id": notice.chat?.id ?? ""]
+        content.userInfo = ["url": notice.url, "kind": notice.kind ?? "", "tool": notice.chat?.tool ?? "", "id": notice.chat?.id ?? ""]
         if notice.chat != nil { content.categoryIdentifier = notice.kind == "review" ? "review" : "chat" }
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "notice-\(notice.id)", content: content, trigger: nil))
+        // One per chat: a newer notice about it replaces the one before.
+        let identifier = notice.chat.map { "chat-\($0.tool):\($0.id)" } ?? "notice-\(notice.id)"
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+    }
+
+    /// Take a chat's notification out of Notification Center once it no longer applies: you answered it, reviewed it, it moved on.
+    func clearStale(_ summary: Summary) {
+        let status = ["wait": "waiting", "review": "review", "stalled": "stalled"]  // notice kind -> the chat status it reports
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let stale = delivered.filter { note in
+                let info = note.request.content.userInfo
+                guard let kind = info["kind"] as? String, let expected = status[kind],
+                      let tool = info["tool"] as? String, let id = info["id"] as? String else { return false }  // other kinds stay
+                return summary.statuses["\(tool):\(id)"] != expected
+            }
+            center.removeDeliveredNotifications(withIdentifiers: stale.map { $0.request.identifier })
+        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
