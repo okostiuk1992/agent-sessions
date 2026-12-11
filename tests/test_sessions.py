@@ -205,12 +205,29 @@ class SubAgents(unittest.TestCase):
         self.assertEqual((spawned["parent"], spawned["agent"], spawned["task"]), ("p", "Zeno · reviewer", "review fix"))
         self.assertIsNone(harness.parse_codex(transcript([codex("session_meta", **meta, thread_source="guardian_review")])))
 
+    def test_codex_sub_agent_transcript_starts_at_its_task(self):
+        msg = lambda role, text, ordinal: {**codex("response_item", type="message", role=role,
+                                                   content=[{"type": "input_text", "text": text}]), "ordinal": ordinal}
+        s = harness.parse_codex(transcript([
+            codex("session_meta", id="k", cwd="/w", parent_thread_id="p", thread_source="subagent",
+                  agent_nickname="Kant", subagent_history_start_ordinal=9),
+            codex("session_meta", id="p", cwd="/w"),  # the parent's, copied
+            msg("user", "the parent's own prompt", 1),
+            msg("developer", harness.SPAWNED + " The preceding conversation is the caller's.", 5),
+            msg("developer", "Review the caller's scope.", 6),
+            {**codex("response_item", type="function_call", call_id="c", name="exec_command", arguments='{"cmd": "git diff"}'), "ordinal": 7},
+            msg("assistant", "No findings.", 8),
+        ]))
+        self.assertEqual(s["id"], "k")
+        self.assertEqual([(r, t) for r, t, _ in s["messages"]],
+                         [("user", "Review the caller's scope."), ("tool", "exec_command git diff"), ("assistant", "No findings.")])
+
     def test_children_listed_under_parent_newest_first(self):
         now = time.time()
         parent = {"tool": "codex", "id": "p"}
-        kids = [{"parent": "p", "agent": "A", "task": "one", "ts": now - 50, "turn_open": False},
-                {"parent": "p", "agent": "B", "task": "two", "ts": now - 5, "turn_open": True, "mtime": now - 5},
-                {"parent": "gone", "agent": "C", "task": "", "ts": now, "turn_open": False}]
+        kids = [{"tool": "codex", "parent": "p", "id": "a", "agent": "A", "task": "one", "ts": now - 50, "turn_open": False},
+                {"tool": "codex", "parent": "p", "id": "b", "agent": "B", "task": "two", "ts": now - 5, "turn_open": True, "mtime": now - 5},
+                {"tool": "codex", "parent": "gone", "id": "c", "agent": "C", "task": "", "ts": now, "turn_open": False}]
         state.attach_agents([parent], kids, now)
         self.assertEqual([(a["name"], a["running"]) for a in parent["agents"]], [("B", True), ("A", False)])
 

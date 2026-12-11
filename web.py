@@ -6,13 +6,13 @@ import os
 import zlib
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from common import HOME, PORT, _epoch
 from harness import _title
 from repos import github_repos, main_repo, repo_state
 import state
-from state import archive, chat_version, find, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
+from state import archive, chat_version, find, find_agent, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
 
 
 # --- Pages ----------------------------------------------------------------
@@ -71,10 +71,18 @@ def _work_badge(w):
     return f"<span class=work title='{html.escape(files, quote=True)}'>{html.escape(where)}: {', '.join(parts)}</span>"
 
 
-def _agents_html(agents, shown=5):
-    """A chat's sub-agents, newest first, the running ones marked."""
+def agent_url(s, a):
+    return f"/agent?tool={s['tool']}&id={quote(s['id'])}&agent={quote(a['id'])}"
+
+
+def _agents_html(s, shown=5):
+    """A chat's sub-agents, newest first, the running ones marked; each links
+    to its transcript where the harness keeps one (not Antigravity)."""
+    agents = s["agents"]
+    name = lambda a: (f"<a href='{agent_url(s, a)}'><b>{html.escape(a['name'])}</b></a>" if a.get("log") or a.get("session")
+                      else f"<b>{html.escape(a['name'])}</b>")
     lines = "".join(f"<div class=agent><span class='adot{' run' if a['running'] else ''}' title='{'Running' if a['running'] else 'Finished'}'></span>"
-                    f"<b>{html.escape(a['name'])}</b> {html.escape(a['task'])} <span class=muted>{datetime.fromtimestamp(a['at']):%H:%M}</span></div>"
+                    f"{name(a)} {html.escape(a['task'])} <span class=muted>{datetime.fromtimestamp(a['at']):%H:%M}</span></div>"
                     for a in agents[:shown])
     if len(agents) > shown:
         lines += f"<div class='agent muted'>+{len(agents) - shown} earlier</div>"
@@ -109,7 +117,7 @@ def _rows(sessions, in_project=False, group=""):
             labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
                        f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
         labels = f"<div class=labels>{labels}</div>" if labels else ""
-        labels += _agents_html(s["agents"])
+        labels += _agents_html(s)
         rows.append(
             f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
@@ -374,9 +382,30 @@ def _local_time(stamp, form="%b %-d, %H:%M"):
     return datetime.fromtimestamp(at).strftime(form) if at else ""
 
 
-def session_page(s, open_turns=3):
+def _messages_html(turn, you="You"):
+    """A turn's messages; a sub-agent's tool calls run together in one block."""
+    parts, calls = [], []
+
+    def flush():
+        if calls:
+            parts.append(f"<div class='msg tool'><div class=role>{len(calls)} tool call{'s' if len(calls) != 1 else ''}</div>{''.join(calls)}</div>")
+            calls.clear()
+
+    for r, t, ts in turn:
+        if r == "tool":
+            calls.append(f"<div class=call>{html.escape(t)}</div>")
+            continue
+        flush()
+        parts.append(f"<div class='msg {r}'><div class=role>{ {'user': you, 'note': 'Note'}.get(r, 'Agent')} · {_local_time(ts)}</div>"
+                     f"<div class=md>{markdown(t)}</div></div>")
+    flush()
+    return "".join(parts)
+
+
+def session_page(s, open_turns=3, parent=None, agent=None):
     """The chat as turns, newest first: your message, then the agent's
-    replies in order. The newest few are open; the rest show the prompt."""
+    replies in order. The newest few are open; the rest show the prompt.
+    With parent and agent: that chat's sub-agent, its task first."""
     turns = []
     for role, text, stamp in s["messages"]:
         if role == "user" or not turns:
@@ -387,16 +416,23 @@ def session_page(s, open_turns=3):
         role, text, stamp = turn[0]
         summary = _title(text) if role == "user" else "(the agent, before your first message)"
         replies = sum(r == "assistant" for r, _, _ in turn)
-        msgs = "".join(f"<div class='msg {r}'><div class=role>{ {'user': 'You', 'note': 'Note'}.get(r, 'Agent')} · {_local_time(ts)}</div>"
-                       f"<div class=md>{markdown(t)}</div></div>" for r, t, ts in turn)
+        msgs = _messages_html(turn, "Task" if parent else "You")
         blocks.append(f"<details class=turn data-key={len(turns) - n}{' open' if n < open_turns else ''}><summary><span class=when>{_local_time(stamp)}</span>"
                       f"<span class=prompt>{html.escape(summary)}</span><span class=muted>{replies} repl{'ies' if replies != 1 else 'y'}</span></summary>{msgs}</details>")
     note = "<p class=muted>Antigravity keeps full transcripts in a binary format; this shows its summary. Open it to see everything.</p>" if s["tool"] == "agy" else ""
-    body = f"""<p><a href=/>← All sessions</a></p><h1>{html.escape(s['title'] or '(no prompt)')}</h1>
+    if parent:
+        title = f"{agent['name']}: {agent['task']}" if agent["task"] else agent["name"]
+        top = f"<p><a href='/s?tool={parent['tool']}&id={quote(parent['id'])}'>← {html.escape(parent['prompt'] or parent['title'] or 'Chat')}</a></p>"
+        actions = "<p class=muted>A sub-agent of that chat: its task, then what it did.</p>"
+    else:
+        title = s["title"] or "(no prompt)"
+        top = "<p><a href=/>← All sessions</a></p>"
+        actions = f"<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>"
+    body = f"""{top}<h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
-<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>{note}
+{actions}{note}
 <div class=bar data-version='{chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{CHAT_JS}{COLLAPSE[1]}"""
-    return page(s["title"] or "Session", body)
+    return page(title, body)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -420,9 +456,14 @@ class Handler(BaseHTTPRequestHandler):
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
             return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
         if url.path == "/version":  # with tool and id: one chat's page
-            s = find(qs.get("tool"), qs.get("id")) if "id" in qs else None
+            s = (find_agent(qs.get("tool"), qs.get("id"), qs["agent"])[1] if "agent" in qs else find(qs.get("tool"), qs.get("id"))) if "id" in qs else None
             digest = chat_version(s) if s else "gone" if "id" in qs else version()
             return self._send(200, digest, "text/plain", [("Cache-Control", "no-store")])
+        if url.path == "/agent":
+            agent, sub = find_agent(qs.get("tool"), qs.get("id"), qs.get("agent"))
+            if not sub:
+                return self._send(404, page("Not found", "<p>No transcript for that sub-agent. <a href=/>Back</a></p>"))
+            return self._send(200, session_page(sub, parent=find(qs.get("tool"), qs.get("id")), agent=agent))
         if url.path == "/s":
             s = find(qs.get("tool"), qs.get("id"))
             return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))

@@ -1,4 +1,5 @@
 """What each chat is doing (waiting, ready for review, stalled, archived), the shared snapshot, notifications and the watcher loops."""
+import functools
 import glob
 import hashlib
 import json
@@ -196,7 +197,8 @@ def attach_agents(sessions, children, now):
     for c in children:
         if c["parent"] in by_id:
             by_id[c["parent"]]["agents"].append({"name": c["agent"] or "sub-agent", "task": c.get("task", ""), "at": c["ts"],
-                                                  "running": c["turn_open"] and now - c.get("mtime", c["ts"]) <= STALE})
+                                                  "running": c["turn_open"] and now - c.get("mtime", c["ts"]) <= STALE,
+                                                  "id": c["id"], "session": c if c["tool"] == "codex" else None})
     for s in sessions:
         s["agents"].sort(key=lambda a: a["at"], reverse=True)
 
@@ -283,6 +285,19 @@ def find(tool, sid):
     return next((s for s in snapshot() if s["tool"] == tool and s["id"] == sid), None)
 
 
+def find_agent(tool, sid, agent_id):
+    """A chat's sub-agent as (its entry, its transcript as a chat), or
+    (None, None). Only ids listed under the chat are looked up; Antigravity
+    keeps no readable transcript, so its sub-agents have none."""
+    s = find(tool, sid)
+    a = next((a for a in s["agents"] if a["id"] == agent_id), None) if s else None
+    if not a:
+        return None, None
+    if a.get("log"):  # Claude Code: the sub-agent's own transcript, all sidechain lines
+        return a, _cached(a["log"], functools.partial(parse_claude, sidechain=True))
+    return a, a.get("session")
+
+
 def notify(title, message):
     script = f"display notification {json.dumps(message)} with title {json.dumps(title)} sound name \"Glass\""
     subprocess.run(["osascript", "-e", script], check=False)
@@ -363,7 +378,8 @@ def watch_prs(interval=30):
 
 def chat_version(s):
     """A digest of what a chat's page shows."""
-    return hashlib.sha1(json.dumps([s["messages"], s["waiting"], s["active"], s["question"], s["archived"]], default=str).encode()).hexdigest()[:16]
+    shown = [s["messages"], *(s.get(k) for k in ("waiting", "active", "question", "archived"))]
+    return hashlib.sha1(json.dumps(shown, default=str).encode()).hexdigest()[:16]
 
 
 def version():

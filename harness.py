@@ -89,7 +89,23 @@ def _new_session(tool, path, sid=""):
             "prs": set(), "edited": {}, "asked": {}, "updated": _iso(os.path.getmtime(path))}
 
 
-def parse_claude(path):
+TOOL_ARGS = ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt")
+
+
+def tool_line(name, args):
+    """A tool call in one line: its name and its main argument."""
+    if isinstance(args, str):
+        try:
+            args = json.loads(args)
+        except ValueError:
+            return f"{name} {args}"[:300]
+    args = args if isinstance(args, dict) else {}
+    main = next((args[k] for k in TOOL_ARGS if args.get(k)), "")
+    main = " ".join(main) if isinstance(main, list) else str(main)
+    return f"{name} {main}".strip()[:300]
+
+
+def parse_claude(path, sidechain=False):
     s = _new_session("claude", path, os.path.basename(path)[:-6])
     for line in _lines(path):
         s["prs"].update(PR_URL.findall(line))
@@ -98,7 +114,7 @@ def parse_claude(path):
         except ValueError:
             continue
         s["cwd"] = d.get("cwd") or s["cwd"]  # the latest folder: a chat can move
-        if d.get("isSidechain"):
+        if d.get("isSidechain") and not sidechain:
             continue
         if d.get("type") in ("user", "assistant") and d.get("timestamp"):
             s["last"] = max(s.get("last", ""), d["timestamp"])
@@ -108,6 +124,8 @@ def parse_claude(path):
                 continue
             if block.get("type") == "tool_use":
                 s["pending"][block.get("id")] = block.get("name", "")
+                if sidechain:  # a sub-agent's page shows what it did, call by call
+                    s["messages"].append(("tool", tool_line(block.get("name", ""), block.get("input")), d.get("timestamp", "")))
                 if block.get("name") in QUESTION_TOOLS:
                     s["asked"][block.get("id")] = question_text(block.get("input"))
                 path = (block.get("input") or {}).get("file_path") or (block.get("input") or {}).get("notebook_path")
@@ -137,6 +155,9 @@ def parse_claude(path):
 
 
 # --- Codex: ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl -------------------
+SPAWNED = "You are now a newly spawned child agent"
+
+
 def parse_codex(path):
     s = _new_session("codex", path)
     for line in _lines(path):
@@ -150,6 +171,8 @@ def parse_codex(path):
         if d.get("type") == "response_item" and d.get("timestamp"):
             s["last"] = max(s.get("last", ""), d["timestamp"])
         if d.get("type") == "session_meta":
+            if s["id"]:
+                continue  # a sub-agent's file also holds its parent's, copied: the first is its own
             if p.get("parent_thread_id"):
                 if p.get("thread_source") != "subagent":
                     return None  # an automatic check, such as a guardian review of an approval
@@ -157,6 +180,7 @@ def parse_codex(path):
                 s["parent"] = p["parent_thread_id"]
                 s["agent"] = " · ".join(filter(None, [p.get("agent_nickname"), p.get("agent_role")]))
                 s["task"] = os.path.basename(p.get("agent_path") or "").replace("_", " ")
+                s["copied"], s["start"] = True, p.get("subagent_history_start_ordinal")
             s["id"], s["cwd"] = p.get("id", ""), p.get("cwd", "")
             s["branch"] = (p.get("git") or {}).get("branch") or ""
         elif d.get("type") == "turn_context":
@@ -167,6 +191,8 @@ def parse_codex(path):
             s["turn_open"] = p["type"] == "task_started"
         elif d.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
             s["pending"][p.get("call_id")] = p.get("name", "")
+            if s.get("parent") and not s.get("copied"):  # a sub-agent's page shows what it did, call by call
+                s["messages"].append(("tool", tool_line(p.get("name", ""), p.get("arguments") or p.get("input")), d.get("timestamp", "")))
             if p.get("name") in QUESTION_TOOLS:
                 s["asked"][p.get("call_id")] = question_text(p.get("arguments") or p.get("input"))
             code = p.get("input") or p.get("arguments") or ""
@@ -176,8 +202,19 @@ def parse_codex(path):
                         s["edited"][f] = (_epoch(d.get("timestamp")) or 0, s.get("branch", ""), s["cwd"])
         elif d.get("type") == "response_item" and p.get("type") in ("function_call_output", "custom_tool_call_output"):
             s["done"].add(p.get("call_id"))
-        elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant"):
+        elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant", "developer"):
             text = _text(p.get("content"))
+            if s.get("copied"):  # a sub-agent: the parent's history comes first, up to the note that spawns it
+                if text.startswith(SPAWNED):
+                    s["copied"], s["task_next"] = False, True
+                    continue
+                if s["start"] is None or (d.get("ordinal") or 0) < s["start"]:
+                    continue
+                s["copied"] = False
+            if p["role"] == "developer":
+                if s.pop("task_next", False):  # the task the sub-agent was given
+                    s["messages"].append(("user", text, d.get("timestamp", "")))
+                continue
             if p["role"] == "assistant" or _is_prompt(text):
                 s["messages"].append((p["role"], text, d.get("timestamp", "")))
     s["pending"] = _unfinished(s)
@@ -300,7 +337,8 @@ def claude_agents(s, now):
         at = os.path.getmtime(log if os.path.exists(log) else meta_path)
         if now - at <= RECENT:
             agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
-                           "running": not meta.get("finished") and now - at <= STALE, "at": at})
+                           "running": not meta.get("finished") and now - at <= STALE, "at": at,
+                           "id": os.path.basename(log)[len("agent-"):-len(".jsonl")], "log": log if os.path.exists(log) else ""})
     return agents
 
 
