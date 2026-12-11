@@ -238,9 +238,9 @@ class SubAgents(unittest.TestCase):
     def test_children_listed_under_parent_newest_first(self):
         now = time.time()
         parent = {"tool": "codex", "id": "p"}
-        kids = [{"tool": "codex", "parent": "p", "id": "a", "agent": "A", "task": "one", "ts": now - 50, "turn_open": False},
-                {"tool": "codex", "parent": "p", "id": "b", "agent": "B", "task": "two", "ts": now - 5, "turn_open": True, "mtime": now - 5},
-                {"tool": "codex", "parent": "gone", "id": "c", "agent": "C", "task": "", "ts": now, "turn_open": False}]
+        kids = [{"tool": "codex", "parent": "p", "id": "a", "agent": "A", "task": "one", "ts": now - 50, "mtime": now - 50, "turn_open": False, "tokens": {}},
+                {"tool": "codex", "parent": "p", "id": "b", "agent": "B", "task": "two", "ts": now - 5, "mtime": now - 5, "turn_open": True, "tokens": {}},
+                {"tool": "codex", "parent": "gone", "id": "c", "agent": "C", "task": "", "ts": now, "mtime": now, "turn_open": False, "tokens": {}}]
         state.attach_agents([parent], kids, now)
         self.assertEqual([(a["name"], a["running"]) for a in parent["agents"]], [("B", True), ("A", False)])
 
@@ -293,8 +293,8 @@ class ReviewRuns(unittest.TestCase):
         mk = lambda id, calls: {"tool": "claude", "id": id, "agents": [], "review_calls": calls}
         by_prompt = mk("p", [(now - 900, 'codex exec "Review the auth change carefully"')])
         by_time = mk("t", [(now - 60, "codex exec - < brief.md")])
-        run = lambda id, prompt: {"tool": "codex", "id": id, "review_run": "codex", "started": now - 30, "ts": now, "turn_open": False,
-                                  "messages": [("user", prompt, "")]}
+        run = lambda id, prompt: {"tool": "codex", "id": id, "review_run": "codex", "started": now - 30, "ts": now, "mtime": now,
+                                  "turn_open": False, "tokens": {}, "messages": [("user", prompt, "")]}
         named, unnamed = run("r1", "Review the auth change carefully"), run("r2", "from a file")
         stray = {**run("r3", "x"), "started": now - 5000}
         state.link_review_runs([by_prompt, by_time], [named, unnamed, stray], now)
@@ -405,8 +405,17 @@ class Questions(unittest.TestCase):
         self.assertTrue(harness.parse_claude(transcript(lines))["question"].startswith("Which repo?"))
         self.assertEqual(harness.parse_claude(transcript(lines + [claude("user", tool_result())]))["question"], "")
 
+    def test_antigravity_approval_is_the_question(self):
+        s = {"status": "waiting", "detail": "Waiting for your approval", "question": "", "approval": "run_command make test", "messages": []}
+        self.assertEqual(state.waiting_question(s), "run_command make test")
+        self.assertEqual(state.waiting_reason({"pending": [], "ask": "", "approval": "x", "messages": []}, 0), "Waiting for your approval")
+
+    def test_chat_page_follows_its_status(self):
+        s = {"messages": [], "status": "active", "detail": "", "question": "", "archived": False}
+        self.assertNotEqual(state.chat_version(s), state.chat_version({**s, "status": "waiting", "detail": "Asked you a question"}))
+
     def test_last_paragraph_when_no_question_tool(self):
-        s = {"status": "waiting", "detail": "Asked you a question", "question": "",
+        s = {"status": "waiting", "detail": "Asked you a question", "question": "", "approval": "",
              "messages": [("assistant", "Found two bugs.\n\nFix both now, or only the first?", "")]}
         self.assertEqual(state.waiting_question(s), "Fix both now, or only the first?")
         self.assertEqual(state.waiting_question({**s, "detail": "Fix both now, or only the first?"}), "")  # same as the reason
@@ -466,7 +475,7 @@ class Notices(unittest.TestCase):
 
     def test_chat_notices(self):
         s = {"tool": "codex", "id": "c1", "title": "First", "prompt": "T", "cwd": "/r/w", "status": "waiting",
-             "detail": "Asked you a question", "overlap": {}}
+             "detail": "Asked you a question", "overlap": {}, "shared": []}
         self.assertEqual(list(state.notices([s], []).values()), [("Codex: Asked you a question", "T", "Waiting for you · w")])
 
     def test_phone_gets_only_the_brief_line_unless_full(self):

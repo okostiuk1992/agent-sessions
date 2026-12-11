@@ -19,7 +19,7 @@ def chat(id, prompt, **extra):
     """A chat as the snapshot holds it, idle and with nothing to show unless extra says so."""
     return {"tool": "claude", "id": id, "prompt": prompt, "title": f"first {prompt}", "cwd": "/nowhere/app", "models": ["claude-test"],
             "ts": NOW - 300, "updated": "2026-12-11T09:00:00+00:00", "status": "idle", "detail": "", "question": "",
-            "turn_open": False, "children": 0, "archived": False, "work": [], "overlap": {}, "agents": [],
+            "turn_open": False, "children": 0, "tokens_today": [0, 0], "shared": [], "archived": False, "work": [], "overlap": {}, "agents": [],
             "messages": [("user", prompt, "2026-12-11T09:00:00Z"), ("assistant", "**Done.**\n\n- one\n- two", "2026-12-11T09:01:00Z")], **extra}
 
 

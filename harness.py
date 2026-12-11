@@ -93,7 +93,8 @@ def _last_paragraph(text):
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
 def _new_session(tool, path, sid=""):
     return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
-            "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "review_calls": [], "updated": _iso(os.path.getmtime(path))}
+            "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "review_calls": [], "ask": "", "approval": "",
+            "parent": "", "agent": "", "task": "", "review_run": "", "started": None, "updated": _iso(os.path.getmtime(path))}
 
 
 def _add_tokens(s, stamp, total, cached):
@@ -398,9 +399,9 @@ def antigravity_sessions():
             # turn_open: the chat's own status stays IDLE while a sub-agent it started runs; not_fully_idle covers both.
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
-                          "pending": [],
+                          "pending": [], "mtime": stamp, "question": "", "ask": "", "tokens": {}, "review_calls": [],
                           "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
-                          "approval": approval_request(raw)}
+                          "approval": approval_request(raw), "parent": "", "agent": "", "task": "", "review_run": "", "started": None}
             found[cid]["created"] = _created(raw)
             if depth:  # a sub-agent the chat started: listed under it
                 found[cid].update(parent=parent, agent=agent or "sub-agent", task=title or preview or "")

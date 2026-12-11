@@ -117,9 +117,9 @@ def all_sessions():
         PROBLEMS["Antigravity"] = f"summaries unreadable: {type(error).__name__}: {error}"
     check_health({path for path, _ in files if now - os.path.getmtime(path) <= RECENT}, now)
     # Sub-agents are listed under the chat that started them, not as chats of their own.
-    children = [s for s in sessions if s.get("parent")]
-    runs = [s for s in sessions if s.get("review_run") and not s.get("parent")]
-    sessions = [s for s in sessions if not s.get("parent") and not s.get("review_run")]
+    children = [s for s in sessions if s["parent"]]
+    runs = [s for s in sessions if s["review_run"] and not s["parent"]]
+    sessions = [s for s in sessions if not s["parent"] and not s["review_run"]]
     records = desktop_records()
     archived = prune_hidden(hidden(), {f"{s['tool']}:{s['id']}" for s in sessions})
     for s in sessions:
@@ -178,7 +178,7 @@ def chat_status(s, now, record):
     if waiting:
         return "waiting", waiting
     if s["turn_open"]:
-        return ("active", "") if now - s.get("mtime", s["ts"]) <= STALE else ("stalled", "")
+        return ("active", "") if now - s["mtime"] <= STALE else ("stalled", "")
     review = review_note(record) if record else finished_with_edits(s, now)
     return ("review", review) if review else ("idle", "")
 
@@ -210,8 +210,10 @@ def review_note(record):
 def waiting_question(s):
     """What a waiting chat wants answered: the question tool's text or the
     step to approve, else the end of the agent's last message."""
-    if s["status"] != "waiting" or s["question"]:
-        return s["question"] if s["status"] == "waiting" else ""
+    if s["status"] != "waiting":
+        return ""
+    if s["question"] or s["approval"]:
+        return s["question"] or s["approval"]
     if not s["messages"] or s["messages"][-1][0] != "assistant":
         return ""
     last = asks(s["messages"][-1][1])[1] or _last_paragraph(s["messages"][-1][1])
@@ -225,13 +227,14 @@ def attach_agents(sessions, children, now):
     for s in sessions:
         s["agents"] = []
         if s["tool"] == "claude":  # the last day's; one still unfinished and written to lately runs
-            s["agents"] = [{**a, "running": not a["finished"] and now - a["at"] <= STALE} for a in claude_agents(s) if now - a["at"] <= RECENT]
+            s["agents"] = [{**a, "running": not a["finished"] and now - a["at"] <= STALE, "session": None}
+                           for a in claude_agents(s) if now - a["at"] <= RECENT]
     for c in children:
         if c["parent"] in by_id:
-            by_id[c["parent"]]["agents"].append({"name": c["agent"] or "sub-agent", "task": c.get("task", ""), "at": c["ts"],
-                                                  "running": c["turn_open"] and now - c.get("mtime", c["ts"]) <= STALE,
+            by_id[c["parent"]]["agents"].append({"name": c["agent"] or "sub-agent", "task": c["task"], "at": c["ts"], "log": "",
+                                                  "running": c["turn_open"] and now - c["mtime"] <= STALE,
                                                   "id": c["id"], "session": c if c["tool"] == "codex" else None,
-                                                  "tokens": c.get("tokens", {})})
+                                                  "tokens": c["tokens"]})
     for s in sessions:
         s["agents"].sort(key=lambda a: a["at"], reverse=True)
 
@@ -283,19 +286,19 @@ def link_review_runs(sessions, runs, now):
     whose command holds the run's prompt (up to 30 minutes before it), else
     the one whose call came last before it, within 2 minutes: a run starts
     at once. Runs no chat started stay hidden: they are jobs, not chats."""
-    calls = [(at, " ".join(command.split()), s) for s in sessions for at, command in s.get("review_calls", [])]
+    calls = [(at, " ".join(command.split()), s) for s in sessions for at, command in s["review_calls"]]
     for run in runs:
         prompt = next((t for r, t, _ in run["messages"] if r == "user"), "")
         snippet = " ".join(prompt.removeprefix("/plan ").split())[:60]
-        started = run.get("started") or run["ts"]
+        started = run["started"] or run["ts"]
         word = "codex" if run["review_run"] == "codex" else "agy"
         near = [c for c in calls if word in c[1] and c[0] - 5 <= started <= c[0] + 1800]
         match = max([c for c in near if snippet and snippet in c[1]] or [c for c in near if started <= c[0] + 120],
                     key=lambda c: c[0], default=None)
         if match:
             match[2]["agents"].append({"name": REVIEW_NAMES[run["review_run"]], "task": _title(prompt), "at": run["ts"],
-                                       "running": run["turn_open"] and now - run.get("mtime", run["ts"]) <= STALE, "id": run["id"],
-                                       "session": run if run["tool"] == "codex" else None, "tokens": run.get("tokens", {})})
+                                       "running": run["turn_open"] and now - run["mtime"] <= STALE, "id": run["id"], "log": "",
+                                       "session": run if run["tool"] == "codex" else None, "tokens": run["tokens"]})
             match[2]["agents"].sort(key=lambda a: a["at"], reverse=True)
 
 
@@ -303,7 +306,7 @@ def count_tokens_today(sessions):
     """Set s["tokens_today"]: [total, cached input] the chat and its sub-agents used on today's local date."""
     today = datetime.now().strftime("%Y-%m-%d")
     for s in sessions:
-        days = [s.get("tokens", {}), *(a.get("tokens", {}) for a in s["agents"])]
+        days = [s["tokens"], *(a["tokens"] for a in s["agents"])]
         s["tokens_today"] = [sum(d.get(today, [0, 0])[i] for d in days) for i in (0, 1)]
 
 
@@ -346,9 +349,9 @@ def waiting_reason(s, now, record=None):
     with no result is not enough: it may just be a long-running command."""
     if any(name in QUESTION_TOOLS for name in s["pending"]):
         return "Asked you a question"
-    if s.get("ask"):
+    if s["ask"]:
         return s["ask"]
-    if s.get("approval"):  # Antigravity holds a step for you to allow
+    if s["approval"]:  # Antigravity holds a step for you to allow
         return "Waiting for your approval"
     if record is not None:
         return desktop_waiting(record)
@@ -421,9 +424,9 @@ def find_agent(tool, sid, agent_id):
     a = next((a for a in s["agents"] if a["id"] == agent_id), None) if s else None
     if not a:
         return None, None
-    if a.get("log"):  # Claude Code: the sub-agent's own transcript, all sidechain lines
+    if a["log"]:  # Claude Code: the sub-agent's own transcript, all sidechain lines
         return a, _cached(a["log"], functools.partial(parse_claude, sidechain=True))
-    return a, a.get("session")
+    return a, a["session"]
 
 
 def notify(title, message, brief="", kind=None, url="/"):
@@ -638,8 +641,8 @@ def notices(sessions, prs):
         waiting, review = (s["detail"] if s["status"] == "waiting" else ""), (s["detail"] if s["status"] == "review" else "")
         for kind, reason, detail in (("wait", waiting, waiting),
                                      ("overlap", "Same files as another chat" if s["overlap"] else "", tuple(sorted(s["overlap"]))),
-                                     ("shared", "Same folder as another active chat" if s.get("shared") else "",
-                                      tuple(sorted(c["key"] for c in s.get("shared", [])))),
+                                     ("shared", "Same folder as another active chat" if s["shared"] else "",
+                                      tuple(sorted(c["key"] for c in s["shared"]))),
                                      ("stalled", "Stalled" if s["status"] == "stalled" else "", ""),
                                      ("review", "Ready for review" if review else "", review)):
             if reason:
@@ -707,15 +710,20 @@ def watch_prs(interval=30):
 
 
 def chat_version(s):
-    """A digest of what a chat's page shows."""
-    shown = [s["messages"], *(s.get(k) for k in ("waiting", "active", "question", "archived"))]
+    """A digest of what a chat's page shows: its messages and status."""
+    shown = [s["messages"], s["status"], s["detail"], s["question"], s["archived"]]
     return hashlib.sha1(json.dumps(shown, default=str).encode()).hexdigest()[:16]
+
+
+def transcript_version(sub):
+    """A digest of what a sub-agent's page shows: its messages."""
+    return hashlib.sha1(json.dumps(sub["messages"], default=str).encode()).hexdigest()[:16]
 
 
 def version():
     """A digest of what the page shows, so an open page reloads only when it changes."""
     shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"][:16], s["status"], s["detail"], s["question"],
-              s["children"], s["archived"], sorted(s["overlap"]), [c["key"] for c in s.get("shared", [])],
+              s["children"], s["archived"], sorted(s["overlap"]), [c["key"] for c in s["shared"]],
               [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
@@ -901,7 +909,7 @@ def summarize_today(chats, project):
         day["latest"] = max([s["ts"] for s in day["chats"]] + [c["at"] for c in day["commits"]], default=0)
         day["counts"] = {"chats": len(day["chats"]), "commits": len(day["commits"]), "local": sum(not c["pushed"] for c in day["commits"]),
                          "opened": sum(p["opened"] for p in day["prs"]), "merged": sum(p["merged"] for p in day["prs"]),
-                         "tokens": sum((s.get("tokens_today") or [0])[0] for s in day["chats"])}
+                         "tokens": sum(s["tokens_today"][0] for s in day["chats"])}
         for k, n in day["counts"].items():
             totals[k] += n
     return sorted(days.items(), key=lambda item: item[1]["latest"], reverse=True), totals

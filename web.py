@@ -13,7 +13,7 @@ from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
 import state
 from state import (PHONE_KINDS, archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
-                   project_of, projects_of_chat, rank_projects, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, send_phone, set_hidden, snapshot, version)
+                   project_of, projects_of_chat, rank_projects, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, send_phone, set_hidden, snapshot, transcript_version, version)
 
 
 # --- Pages ----------------------------------------------------------------
@@ -84,7 +84,7 @@ def _agents_html(s, shown=5):
     """A chat's sub-agents, newest first, the running ones marked; each links
     to its transcript where the harness keeps one (not Antigravity)."""
     agents = s["agents"]
-    name = lambda a: (f"<a href='{agent_url(s, a)}'><b>{html.escape(a['name'])}</b></a>" if a.get("log") or a.get("session")
+    name = lambda a: (f"<a href='{agent_url(s, a)}'><b>{html.escape(a['name'])}</b></a>" if a["log"] or a["session"]
                       else f"<b>{html.escape(a['name'])}</b>")
     lines = "".join(f"<div class=agent><span class='adot{' run' if a['running'] else ''}' title='{'Running' if a['running'] else 'Finished'}'></span>"
                     f"{name(a)} {html.escape(a['task'])} <span class=muted>{datetime.fromtimestamp(a['at']):%H:%M}</span></div>"
@@ -100,7 +100,7 @@ def _count(n):
 
 def _tokens_html(s):
     """Tokens the chat and its sub-agents used today; how much was cached input on hover."""
-    total, cached = s.get("tokens_today") or [0, 0]
+    total, cached = s["tokens_today"]
     if not total:
         return ""
     return f"<div class=tokens title='{_count(cached)} of them cached input ({cached * 100 // total}%), with sub-agents'>{_count(total)} tokens today</div>"
@@ -133,7 +133,7 @@ def _rows(sessions, in_project=False, group=""):
             hover = "\n".join(f"{o['title']}: {f}" for o in s["overlap"].values() for f in o["files"])
             labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
                        f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
-        if s.get("shared"):
+        if s["shared"]:
             names = ", ".join(c["prompt"][:40] for c in s["shared"])
             labels += (f"<span class=shared title='Agents in one folder can overwrite each other&#39;s changes. Give one its own git worktree.'>"
                        f"Same folder as: {html.escape(names)}</span>")
@@ -437,7 +437,7 @@ def index_page(group, project=""):
     picker = (f"<select id=proj title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
               f"<option value=''>All projects</option>{options}</select>")
     # Tokens used today per harness, by the chats on the page (archived ones too): their cost is spent either way.
-    today = {name: sum((s.get("tokens_today") or [0])[0] for s in everything if s["tool"] == tool) for tool, name in HARNESSES.items()}
+    today = {name: sum(s["tokens_today"][0] for s in everything if s["tool"] == tool) for tool, name in HARNESSES.items()}
     usage = " · ".join(f"{name} {_count(n)}" for name, n in today.items() if n)
     usage = f"<span class=usage title='Tokens used today, sub-agents included'>{usage} tokens today</span>" if usage else ""
     # A source the page cannot read: say so, rather than silently showing less.
@@ -578,7 +578,7 @@ def session_page(s, open_turns=3, parent=None, agent=None):
     body = f"""{top}<h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
-<div class=bar data-version='{chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{CHAT_JS}{COLLAPSE[1]}"""
+<div class=bar data-version='{transcript_version(s) if parent else chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{CHAT_JS}{COLLAPSE[1]}"""
     return page(title, body)
 
 
@@ -608,8 +608,14 @@ class Handler(BaseHTTPRequestHandler):
             after = int(qs["after"]) if qs.get("after", "").isdigit() else None
             return self._send(200, json.dumps(recent(after)), "application/json", [("Cache-Control", "no-store")])
         if url.path == "/version":  # with tool and id: one chat's page
-            s = (find_agent(qs.get("tool"), qs.get("id"), qs["agent"])[1] if "agent" in qs else find(qs.get("tool"), qs.get("id"))) if "id" in qs else None
-            digest = chat_version(s) if s else "gone" if "id" in qs else version()
+            if "agent" in qs:  # a sub-agent's page
+                sub = find_agent(qs.get("tool"), qs.get("id"), qs["agent"])[1]
+                digest = transcript_version(sub) if sub else "gone"
+            elif "id" in qs:  # a chat's page
+                s = find(qs.get("tool"), qs.get("id"))
+                digest = chat_version(s) if s else "gone"
+            else:
+                digest = version()
             return self._send(200, digest, "text/plain", [("Cache-Control", "no-store")])
         if url.path == "/agent":
             agent, sub = find_agent(qs.get("tool"), qs.get("id"), qs.get("agent"))
