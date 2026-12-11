@@ -13,7 +13,7 @@ from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
 import state
 from state import (PHONE_KINDS, archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
-                   project_of, projects_of_chat, rank_projects, read_startup, summarize_status, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, note_mac_app, resume_command, save_mac_settings, save_phone_settings, save_startup_settings, send_phone, set_hidden, snapshot, transcript_version, version)
+                   project_of, projects_of_chat, rank_projects, read_startup, summarize_status, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, note_mac_app, mac_app_status, resume_command, save_mac_settings, save_phone_settings, save_startup_settings, send_phone, set_hidden, snapshot, transcript_version, version)
 
 
 # --- Pages ----------------------------------------------------------------
@@ -317,6 +317,15 @@ SETTINGS_NOTES = {"saved": ("ok", "Saved."), "mac_tested": ("ok", "Saved, and a 
                   "phone_off": ("warn", "Saved. No test: set a topic first.")}
 
 
+NOTIFICATION_SETTINGS = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+MAC_SHOWN_BY = {
+    "app": "Shown by Agent Sessions: a click opens the chat.",
+    "not_allowed": f"Agent Sessions may not notify, so Script Editor shows them and a click opens nothing. "
+                   f"<a href='{NOTIFICATION_SETTINGS}'>Allow it in System Settings</a> (Notifications → Agent Sessions).",
+    "not_running": "Shown by Script Editor: a click opens nothing. Turn on the menu bar icon below so Agent Sessions shows them.",
+}
+
+
 def settings_page(qs):
     """Settings: where each kind of alert goes (this Mac, this browser, your phone), and each channel's own options."""
     mac, phone, startup = read_mac_settings(), read_phone_settings(), read_startup()
@@ -351,6 +360,7 @@ def settings_page(qs):
 <section class=card><h2>This Mac</h2>
 <label class=line><input type=checkbox switch name=mac_on value=1{on(mac.get("off") is not True)}> Show notifications</label>
 <label class=line><input type=checkbox switch name=mac_sound value=1{on(mac.get("sound") is not False)}> Play a sound</label>
+<p class='muted small'>{MAC_SHOWN_BY[mac_app_status()]}</p>
 <div class=actions><button formaction=/settings/test/mac class=alt>Save and show a test</button></div></section>
 <section class=card><h2>Startup</h2>
 <label class=line><input type=checkbox switch name=login_start value=1{on(startup["login"])}> Start this page when you log in</label>
@@ -612,8 +622,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/summary":  # for the menu bar icon
             return self._send(200, json.dumps(summarize_status()), "application/json", [("Cache-Control", "no-store")])
         if url.path == "/notices":  # for browser notifications and the menu bar app: what came after the id it saw last
-            if qs.get("mac") == "1":  # the menu bar app, allowed to notify: it shows this Mac's notifications now
-                note_mac_app()
+            if qs.get("mac") in ("0", "1"):  # the menu bar app; 1: allowed to notify, so it shows this Mac's notifications
+                note_mac_app(qs["mac"] == "1")
             after = int(qs["after"]) if qs.get("after", "").isdigit() else None
             return self._send(200, json.dumps(recent(after)), "application/json", [("Cache-Control", "no-store")])
         if url.path == "/version":  # with tool and id: one chat's page

@@ -610,21 +610,25 @@ class Notices(unittest.TestCase):
 
     def test_mac_app_shows_alerts_while_it_listens(self):
         ran = []
-        old_run, old_file, old_seen = state.subprocess.run, state.MAC_FILE, state._mac_app_seen
+        old_run, old_file, old_app = state.subprocess.run, state.MAC_FILE, dict(state._mac_app)
         state.subprocess.run = lambda args, **kw: ran.append(args[-1])
         state.MAC_FILE = os.path.join(TMP.name, "mac-none.json")
         self.addCleanup(setattr, state.subprocess, "run", old_run)
         self.addCleanup(setattr, state, "MAC_FILE", old_file)
-        self.addCleanup(setattr, state, "_mac_app_seen", old_seen)
-        state._mac_app_seen = 0
+        self.addCleanup(state._mac_app.update, old_app)
+        state._mac_app.update(seen=0, allowed=False)
         chat = state.notice_chat(("codex", "c1", "wait", ""))
         self.assertTrue(state.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat))
         self.assertEqual(len(ran), 1)  # no app: osascript shows it
-        state.note_mac_app()
+        state.note_mac_app(False)
+        self.assertEqual(state.mac_app_status(), "not_allowed")
         state.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat)
-        self.assertEqual(len(ran), 1)  # the app listens: it shows this one
+        self.assertEqual(len(ran), 2)  # the app may not notify: osascript still shows it
+        state.note_mac_app(True)
+        state.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat)
+        self.assertEqual(len(ran), 2)  # the app listens: it shows this one
         self.assertEqual({k: state._recent[-1][k] for k in ("chat", "mac", "sound")}, {"chat": {"tool": "codex", "id": "c1"}, "mac": True, "sound": True})
-        self.assertFalse(state.mac_app_listening(time.time() + 60))  # it stopped asking: osascript again
+        self.assertEqual(state.mac_app_status(time.time() + 60), "not_running")  # it stopped asking: osascript again
 
     def test_quiet_hours_cross_midnight(self):
         from datetime import datetime

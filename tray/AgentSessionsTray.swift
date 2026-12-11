@@ -197,7 +197,11 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
     /// New notices for this Mac, every 3 s while you allow notifications; asking tells the page this app shows them now.
     func pollNotices() {
         UNUserNotificationCenter.current().getNotificationSettings { settings in
-            guard settings.authorizationStatus == .authorized else { return }  // not allowed: the page keeps its own notifications
+            guard settings.authorizationStatus == .authorized else {
+                // Not allowed: the page keeps showing them through Script Editor, and Settings says why.
+                URLSession.shared.dataTask(with: base.appendingPathComponent("notices").appending(queryItems: [URLQueryItem(name: "mac", value: "0")])).resume()
+                return
+            }
             let last = UserDefaults.standard.integer(forKey: "lastNotice")
             var parts = URLComponents(url: base.appendingPathComponent("notices"), resolvingAgainstBaseURL: false)!
             parts.queryItems = [URLQueryItem(name: "mac", value: "1")] + (last > 0 ? [URLQueryItem(name: "after", value: String(last))] : [])

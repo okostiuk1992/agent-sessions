@@ -451,18 +451,21 @@ def remember(title, message, kind, url, chat=None, mac=False, sound=False):
     del _recent[:-50]
 
 
-_mac_app_seen = 0.0  # when Agent Sessions.app last fetched notices to show on this Mac
+_mac_app = {"seen": 0.0, "allowed": False}  # Agent Sessions.app's last fetch of notices, and whether macOS lets it notify
 
 
-def note_mac_app():
-    """Agent Sessions.app fetched notices to show itself (allowed to notify).
-    While it keeps coming, it shows Mac notifications instead of osascript, so a click can open the chat."""
-    global _mac_app_seen
-    _mac_app_seen = time.time()
+def note_mac_app(allowed):
+    """Agent Sessions.app fetched notices. While it keeps coming and may
+    notify, it shows Mac notifications instead of osascript, so a click can open the chat."""
+    _mac_app.update(seen=time.time(), allowed=allowed)
 
 
-def mac_app_listening(now=None):
-    return (now or time.time()) - _mac_app_seen <= 15  # it asks every 3 s
+def mac_app_status(now=None):
+    """Who shows this Mac's notifications: "app" (Agent Sessions.app), "not_allowed"
+    (it runs, but macOS does not let it notify: osascript does) or "not_running" (osascript does)."""
+    if (now or time.time()) - _mac_app["seen"] > 15:  # it asks every 3 s
+        return "not_running"
+    return "app" if _mac_app["allowed"] else "not_allowed"
 
 
 def recent(after):
@@ -568,7 +571,7 @@ def mac_alert(title, message, kind=None, url="/", chat=None):
     show = config.get("off") is not True and not (isinstance(config.get("kinds"), list) and kind and kind not in config["kinds"])
     sound = config.get("sound") is not False
     remember(title, message, kind, url, chat, mac=show, sound=sound)
-    if show and not mac_app_listening():
+    if show and mac_app_status() != "app":
         script = f"display notification {json.dumps(message)} with title {json.dumps(title)}{' sound name \"Glass\"' if sound else ''}"
         subprocess.run(["osascript", "-e", script], check=False)  # best effort: a notification macOS refuses is not worth stopping for
     return show
