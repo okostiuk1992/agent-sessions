@@ -34,6 +34,7 @@ struct Notice: Decodable {
     let title: String
     let message: String
     let url: String
+    let kind: String?
     let chat: ChatRef?
     let mac: Bool
     let sound: Bool
@@ -48,17 +49,17 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
     var item: NSStatusItem!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Opened again from Applications or Spotlight while one runs: the page is what you came for; one icon is enough.
+        let byLaunchAgent = ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] == "local.agent-sessions.tray"
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
             .filter { $0 != NSRunningApplication.current }
-        if !others.isEmpty {
-            openPage()
-            NSApp.terminate(nil)
-            return
-        }
-        // Opened by you (not started at login by its LaunchAgent): open the page too.
-        if ProcessInfo.processInfo.environment["XPC_SERVICE_NAME"] != "local.agent-sessions.tray" {
-            openPage()
+        if byLaunchAgent {
+            others.forEach { $0.terminate() }  // started at login or after a rebuild: this copy replaces any other
+        } else {
+            openPage()  // opened by you: the page is what you came for
+            if !others.isEmpty {  // one icon is enough
+                NSApp.terminate(nil)
+                return
+            }
         }
         // A full menu bar puts a new item behind the notch. Ask for a place near the right edge the first time;
         // macOS keeps the place you ⌘-drag it to afterwards.
@@ -71,6 +72,13 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self.refresh() }
         // Mac notifications: shown by this app once you allow it, so a click opens the chat.
         UNUserNotificationCenter.current().delegate = self
+        // Buttons on a chat's notification (hover over it): its page, and for one ready for review, Mark reviewed.
+        let page = UNNotificationAction(identifier: "page", title: "Open page", options: [])
+        let reviewed = UNNotificationAction(identifier: "reviewed", title: "Mark reviewed", options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([
+            UNNotificationCategory(identifier: "chat", actions: [page], intentIdentifiers: []),
+            UNNotificationCategory(identifier: "review", actions: [reviewed, page], intentIdentifiers: []),
+        ])
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
             NSLog("Notifications allowed: %@ %@", granted ? "yes" : "no", error.map { "\($0)" } ?? "")  // in tray.log
         }
@@ -142,12 +150,17 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
             menu.addItem(.separator())
             menu.addItem(withTitle: "\(heading) (\(chats.count))", action: nil, keyEquivalent: "")
             for chat in chats {
-                let entry = action(String(chat.prompt.prefix(60)), #selector(openChat(_:)))
-                entry.representedObject = chat
-                entry.toolTip = [chat.detail, "Click: open in its app · ⌥-click: open its page"].filter { !$0.isEmpty }.joined(separator: "\n")
-                entry.attributedTitle = NSAttributedString(string: String(chat.prompt.prefix(60)) + "  " + chat.project,
-                                                           attributes: [.font: NSFont.menuFont(ofSize: 0)])
-                menu.addItem(entry)
+                let label = String(chat.prompt.prefix(60)) + "  " + chat.project
+                let hint = status == "review" ? "Click: open in its app · ⌥: open its page · ⌘: mark reviewed" : "Click: open in its app · ⌥: open its page"
+                let entry = action(label, #selector(openChat(_:)))
+                entry.toolTip = [chat.detail, hint].filter { !$0.isEmpty }.joined(separator: "\n")
+                // Holding ⌥ or ⌘ while the menu is open swaps the item for its other action.
+                var choices = [entry, alternate("Open page: " + label, #selector(openChatPage(_:)), .option)]
+                if status == "review" { choices.append(alternate("Mark reviewed: " + label, #selector(markChatReviewed(_:)), .command)) }
+                for choice in choices {
+                    choice.representedObject = chat
+                    menu.addItem(choice)
+                }
             }
         }
         if waiting + review + summary.counts["stalled", default: 0] == 0 {
@@ -171,18 +184,36 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         return entry
     }
 
+    func alternate(_ title: String, _ selector: Selector, _ modifier: NSEvent.ModifierFlags) -> NSMenuItem {
+        let entry = action(title, selector)
+        entry.keyEquivalentModifierMask = modifier
+        entry.isAlternate = true
+        return entry
+    }
+
     @objc func openChat(_ sender: NSMenuItem) {
         guard let chat = sender.representedObject as? Chat else { return }
-        if NSEvent.modifierFlags.contains(.option) {
-            if let url = URL(string: chat.url, relativeTo: base) { NSWorkspace.shared.open(url) }
-            return
-        }
         openInApp(tool: chat.tool, id: chat.id)
+    }
+
+    @objc func openChatPage(_ sender: NSMenuItem) {
+        guard let chat = sender.representedObject as? Chat, let url = URL(string: chat.url, relativeTo: base) else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc func markChatReviewed(_ sender: NSMenuItem) {
+        guard let chat = sender.representedObject as? Chat else { return }
+        send("reviewed", tool: chat.tool, id: chat.id)
     }
 
     /// The page's Open button: the chat in its harness's own app (Terminal when the app cannot show it), marked reviewed.
     func openInApp(tool: String, id: String) {
-        var request = URLRequest(url: base.appendingPathComponent("open"))
+        send("open", tool: tool, id: id)
+    }
+
+    /// One of the page's chat actions (open, reviewed), as its buttons send it.
+    func send(_ path: String, tool: String, id: String) {
+        var request = URLRequest(url: base.appendingPathComponent(path))
         request.httpMethod = "POST"
         request.setValue(base.absoluteString, forHTTPHeaderField: "Origin")  // the page accepts actions only from itself
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -225,6 +256,7 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         content.body = notice.message
         content.sound = notice.sound ? .default : nil
         content.userInfo = ["url": notice.url, "tool": notice.chat?.tool ?? "", "id": notice.chat?.id ?? ""]
+        if notice.chat != nil { content.categoryIdentifier = notice.kind == "review" ? "review" : "chat" }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "notice-\(notice.id)", content: content, trigger: nil))
     }
 
@@ -238,7 +270,9 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         let info = response.notification.request.content.userInfo
         let tool = info["tool"] as? String ?? "", id = info["id"] as? String ?? "", path = info["url"] as? String ?? "/"
         DispatchQueue.main.async {
-            if !tool.isEmpty {
+            if !tool.isEmpty && response.actionIdentifier == "reviewed" {
+                self.send("reviewed", tool: tool, id: id)
+            } else if !tool.isEmpty && response.actionIdentifier != "page" {
                 self.openInApp(tool: tool, id: id)  // a chat: where you answer it
             } else if let url = URL(string: path, relativeTo: base) {
                 NSWorkspace.shared.open(url)  // a pull request, or the page
