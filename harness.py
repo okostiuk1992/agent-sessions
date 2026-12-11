@@ -1,6 +1,7 @@
 """Reading each harness's own files: Claude Code and Codex transcripts, Antigravity's summaries, the Claude desktop app's records."""
 import functools
 import glob
+import html
 import json
 import re
 import os
@@ -124,6 +125,14 @@ def shell_writes(command, cwd):
 
 # codex exec / agy run as a command: at a line start or after && || ; | $(, maybe after VAR=… or timeout N.
 REVIEW_CALL = re.compile(r"(?m)(?:^|&&|\|\||;|\||\$\()\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:codex\s+exec|agy)\b")
+ENTITY = re.compile(r"&#(x[0-9a-fA-F]+|\d+);")
+
+
+def _plain(text):
+    """Your text with numeric character references (&#x20;, from some pastes) turned back into characters."""
+    return ENTITY.sub(lambda m: html.unescape(m[0]), text)
+
+
 TOOL_ARGS = ("command", "cmd", "file_path", "path", "pattern", "query", "url", "description", "prompt")
 
 
@@ -182,7 +191,7 @@ def parse_claude(path, sidechain=False):
         if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
             # Text the app adds as if you wrote it (hook feedback, skills, other sessions' messages, summaries) is a note.
             role = "note" if d.get("isMeta") or d.get("isCompactSummary") else "user"
-            s["messages"].append((role, _text(m["content"]), d.get("timestamp", "")))
+            s["messages"].append((role, _plain(_text(m["content"])), d.get("timestamp", "")))
             s["ask"] = ""  # you answered
             s["turn_open"] = True
         elif d.get("type") == "assistant":
@@ -265,6 +274,7 @@ def parse_codex(path):
             s["done"].add(p.get("call_id"))
         elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant", "developer"):
             text = _text(p.get("content"))
+            text = _plain(text) if p["role"] == "user" else text
             if s.get("copied"):  # a sub-agent: the parent's history comes first, up to the note that spawns it
                 if text.startswith(SPAWNED):
                     s["copied"], s["task_next"] = False, True

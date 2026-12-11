@@ -289,6 +289,12 @@ class ReviewRuns(unittest.TestCase):
         self.assertEqual(by_time["agents"][0]["name"], "Codex review")
 
 
+class Prompts(unittest.TestCase):
+    def test_character_references_become_characters(self):
+        s = harness.parse_claude(transcript([claude("user", "&#x20;/doctor prompt-audit &amp; more")]))
+        self.assertEqual(s["messages"][0][1], " /doctor prompt-audit &amp; more")
+
+
 class UnclaimedWork(unittest.TestCase):
     def test_change_goes_to_the_chat_active_after_it(self):
         now = time.time()
