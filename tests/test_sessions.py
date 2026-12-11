@@ -482,6 +482,31 @@ class Notices(unittest.TestCase):
         self.assertEqual(got[0], ({"topic": "me", "title": "Agent sessions", "message": "Waiting for you · app"}, "Bearer tk"))
         self.assertEqual(got[1][0]["message"], "secret prompt")
 
+        def write(**config):
+            with open(state.PHONE_FILE, "w") as f:
+                json.dump({"topic": "me", "server": f"http://127.0.0.1:{server.server_port}", **config}, f)
+
+        write(kinds=["pr"])
+        self.assertIsNone(state.send_phone("t", "m", "Waiting for you · app", "wait"))  # kept on the Mac
+        state.send_phone("t", "m", "Pull request checks failing · o/r#1", "pr").join(5)
+        self.assertEqual(got[-1][0]["message"], "Pull request checks failing · o/r#1")
+        write(quiet=["00:00", "23:59:59"])  # quiet all day: held
+        self.assertIsNone(state.send_phone("t", "m", "Waiting for you · app", "wait"))
+        self.assertIsNone(state.send_phone("t", "m", "Waiting for you · web", "wait"))
+        self.assertIsNone(state.flush_phone())  # still quiet
+        from datetime import datetime
+        write(quiet=["22:00", "08:00"])
+        state.flush_phone(datetime(2026, 12, 12, 9, 0)).join(5)
+        self.assertEqual(got[-1][0]["message"], "While quiet: 2 Waiting for you")
+
+    def test_quiet_hours_cross_midnight(self):
+        from datetime import datetime
+        night = {"quiet": ["22:00", "08:00"]}
+        self.assertTrue(state._quiet(night, datetime(2026, 1, 1, 23, 30)))
+        self.assertTrue(state._quiet(night, datetime(2026, 1, 1, 7, 59)))
+        self.assertFalse(state._quiet(night, datetime(2026, 1, 1, 8, 0)))
+        self.assertFalse(state._quiet({}, datetime(2026, 1, 1, 3, 0)))
+
 
 if __name__ == "__main__":
     unittest.main()

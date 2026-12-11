@@ -378,19 +378,57 @@ def find_agent(tool, sid, agent_id):
     return a, a.get("session")
 
 
-def notify(title, message, brief=""):
+def notify(title, message, brief="", kind=None):
     """A macOS notification; also to your phone when phone.json says so."""
     script = f"display notification {json.dumps(message)} with title {json.dumps(title)} sound name \"Glass\""
     subprocess.run(["osascript", "-e", script], check=False)
-    send_phone(title, message, brief)
+    send_phone(title, message, brief, kind)
+
+
+PHONE_KINDS = ("wait", "review", "stalled", "overlap", "shared", "pr", "health")
+
+
+def notice_kind(key):
+    """A notice's kind, as phone.json's "kinds" names them: wait, review, stalled, overlap, shared, pr, health."""
+    return key[0] if key[0] in ("pr", "health") else key[2]
+
+
+def _quiet(config, now=None):
+    """Whether now falls in phone.json's quiet hours, e.g. ["22:00", "08:00"] (may cross midnight)."""
+    span = config.get("quiet")
+    if not (isinstance(span, list) and len(span) == 2):
+        return False
+    at = (now or datetime.now()).strftime("%H:%M")
+    start, end = span
+    return start <= at < end if start <= end else at >= start or at < end
+
+
+_held = []  # brief lines held during quiet hours
+
+
+def flush_phone(now=None):
+    """Once quiet hours end, send what they held as one summary, e.g. "While quiet: 2 Waiting for you, 1 Ready for review"."""
+    config = _read_json(PHONE_FILE) or {}
+    if not _held or _quiet(config, now):
+        return None
+    counts = {}
+    for brief in _held:
+        label = brief.split(" · ")[0]
+        counts[label] = counts.get(label, 0) + 1
+    _held.clear()
+    summary = "While quiet: " + ", ".join(f"{n} {label}" for label, n in counts.items())
+    return _post_phone(config, "Agent sessions", summary)
 
 
 PHONE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone.json")
 
 
-def send_phone(title, message, brief):
+def send_phone(title, message, brief, kind=None):
     """Send a notification through ntfy when phone.json names a topic:
-    {"topic": "…", "server": "https://ntfy.sh", "token": "…", "full": false}.
+    {"topic": "…", "server": "https://ntfy.sh", "token": "…", "full": false,
+    "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]}. "kinds" picks
+    which notices go to the phone (all by default); during "quiet" hours they
+    are held and sent as one summary when the hours end.
     Off without the file. By default only the brief line goes out (the kind
     of notice and the project or repository), no prompt, question or PR title;
     "full": true sends what the Mac shows. Sent from a thread of its own, so
@@ -398,9 +436,20 @@ def send_phone(title, message, brief):
     config = _read_json(PHONE_FILE) or {}
     if not config.get("topic"):
         return None
+    if isinstance(config.get("kinds"), list) and kind and kind not in config["kinds"]:
+        return None  # a kind you keep on the Mac
+    if _quiet(config):
+        _held.append(brief or title)
+        return None
     full = config.get("full") is True
-    data = json.dumps({"topic": config["topic"], "title": title if full else "Agent sessions",
-                       "message": message if full else brief or title}).encode()
+    return _post_phone(config, title if full else "Agent sessions", message if full else brief or title)
+
+
+def _post_phone(config, title, message):
+    """Post one notification to the ntfy topic, from a thread of its own; returns the thread."""
+    if not config.get("topic"):
+        return None
+    data = json.dumps({"topic": config["topic"], "title": title, "message": message}).encode()
     headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {config['token']}"} if config.get("token") else {})}
     request = urllib.request.Request(config.get("server", "https://ntfy.sh").rstrip("/"), data=data, headers=headers)
 
@@ -478,7 +527,8 @@ def watch_for_waiting(interval=5):
                 if prs is not None and not had_prs:
                     seen |= {key for key in now if key[0] == "pr"}
                 for key in now.keys() - seen:
-                    notify(*now[key])
+                    notify(*now[key], kind=notice_kind(key))
+            flush_phone()  # alerts held during quiet hours go out as one summary when they end
             seen, had_prs = set(now), prs is not None
         except Exception as error:  # keep watching whatever one pass hits
             print("watch:", error)
