@@ -12,8 +12,12 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
 import state
-from state import (PHONE_KINDS, archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
-                   project_of, projects_of_chat, rank_projects, read_startup, summarize_status, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, note_mac_app, mac_app_status, resume_command, save_mac_settings, save_phone_settings, save_startup_settings, send_phone, set_hidden, snapshot, transcript_version, version)
+from alerts import (PHONE_KINDS, mac_alert, mac_app_status, note_mac_app, read_mac_settings, read_phone_settings, recent, save_mac_settings,
+                    save_phone_settings, send_phone)
+from startup import read_startup, save_startup_settings
+from state import (archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees, mark_reviewed,
+                   open_in_app, open_in_terminal, project_of, projects_of_chat, rank_projects, resume_command,
+                   set_hidden, snapshot, summarize_status, summarize_today, transcript_version, version, work_projects)
 
 
 # --- Pages ----------------------------------------------------------------

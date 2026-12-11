@@ -7,7 +7,7 @@ import time
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import common, github, harness, repos, state, web  # noqa: E402
+import alerts, common, github, harness, repos, startup, state, web  # noqa: E402
 
 
 TMP = tempfile.TemporaryDirectory()
@@ -352,21 +352,21 @@ class Health(unittest.TestCase):
 
 class Startup(unittest.TestCase):
     def setUp(self):
-        old = state.HOME
-        state.HOME = tempfile.mkdtemp()
-        self.addCleanup(setattr, state, "HOME", old)
+        old = startup.HOME
+        startup.HOME = tempfile.mkdtemp()  # LaunchAgents go to a scratch folder, never ~/Library
+        self.addCleanup(setattr, startup, "HOME", old)
 
     def test_login_start_writes_and_removes_its_launch_agent(self):
         import plistlib
-        self.assertEqual(state.read_startup(), {"login": False, "tray": False})
-        self.assertEqual(state.save_startup_settings({"login_start": ["1"]}), "")
-        with open(state._launch_agent(state.SERVER_LABEL), "rb") as f:
+        self.assertEqual(startup.read_startup(), {"login": False, "tray": False})
+        self.assertEqual(startup.save_startup_settings({"login_start": ["1"]}), "")
+        with open(startup._launch_agent(startup.SERVER_LABEL), "rb") as f:
             agent = plistlib.load(f)
-        self.assertEqual(agent["ProgramArguments"][1], os.path.join(state.HERE, "sessions.py"))
+        self.assertEqual(agent["ProgramArguments"][1], os.path.join(startup.HERE, "sessions.py"))
         self.assertEqual((agent["RunAtLoad"], agent["KeepAlive"]), (True, {"SuccessfulExit": False}))
-        self.assertEqual(state.read_startup()["login"], True)
-        state.save_startup_settings({})
-        self.assertEqual(state.read_startup(), {"login": False, "tray": False})
+        self.assertEqual(startup.read_startup()["login"], True)
+        startup.save_startup_settings({})
+        self.assertEqual(startup.read_startup(), {"login": False, "tray": False})
 
     def test_summary_for_the_menu_bar(self):
         saved = state._snapshot
@@ -550,94 +550,94 @@ class Notices(unittest.TestCase):
         server = http.server.HTTPServer(("127.0.0.1", 0), Hook)
         th.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.shutdown)
-        old = state.PHONE_FILE
-        state.PHONE_FILE = os.path.join(TMP.name, "phone.json")
+        old = alerts.PHONE_FILE
+        alerts.PHONE_FILE = os.path.join(TMP.name, "phone.json")
         self.addCleanup(setattr, state, "PHONE_FILE", old)
-        self.assertIsNone(state.send_phone("t", "secret prompt", "Waiting for you · app"))  # no file: off
+        self.assertIsNone(alerts.send_phone("t", "secret prompt", "Waiting for you · app"))  # no file: off
         for full in (False, True):
-            with open(state.PHONE_FILE, "w") as f:
+            with open(alerts.PHONE_FILE, "w") as f:
                 json.dump({"topic": "me", "server": f"http://127.0.0.1:{server.server_port}", "token": "tk", "full": full}, f)
-            state.send_phone("Codex: Push it?", "secret prompt", "Waiting for you · app").join(5)
+            alerts.send_phone("Codex: Push it?", "secret prompt", "Waiting for you · app").join(5)
         self.assertEqual(got[0], ({"topic": "me", "title": "Agent sessions", "message": "Waiting for you · app"}, "Bearer tk"))
         self.assertEqual(got[1][0]["message"], "secret prompt")
 
         def write(**config):
-            with open(state.PHONE_FILE, "w") as f:
+            with open(alerts.PHONE_FILE, "w") as f:
                 json.dump({"topic": "me", "server": f"http://127.0.0.1:{server.server_port}", **config}, f)
 
         write(kinds=["pr"])
-        self.assertIsNone(state.send_phone("t", "m", "Waiting for you · app", "wait"))  # kept on the Mac
-        state.send_phone("t", "m", "Pull request checks failing · o/r#1", "pr").join(5)
+        self.assertIsNone(alerts.send_phone("t", "m", "Waiting for you · app", "wait"))  # kept on the Mac
+        alerts.send_phone("t", "m", "Pull request checks failing · o/r#1", "pr").join(5)
         self.assertEqual(got[-1][0]["message"], "Pull request checks failing · o/r#1")
         write(quiet=["00:00", "23:59:59"])  # quiet all day: held
-        self.assertIsNone(state.send_phone("t", "m", "Waiting for you · app", "wait"))
-        self.assertIsNone(state.send_phone("t", "m", "Waiting for you · web", "wait"))
-        self.assertIsNone(state.flush_phone())  # still quiet
+        self.assertIsNone(alerts.send_phone("t", "m", "Waiting for you · app", "wait"))
+        self.assertIsNone(alerts.send_phone("t", "m", "Waiting for you · web", "wait"))
+        self.assertIsNone(alerts.flush_phone())  # still quiet
         from datetime import datetime
         write(quiet=["22:00", "08:00"])
-        state.flush_phone(datetime(2026, 12, 12, 9, 0)).join(5)
+        alerts.flush_phone(datetime(2026, 12, 12, 9, 0)).join(5)
         self.assertEqual(got[-1][0]["message"], "While quiet: 2 Waiting for you")
 
     def test_recent_notices_for_open_pages(self):
-        saved = list(state._recent)
-        self.addCleanup(lambda: state._recent.__setitem__(slice(None), saved))
-        state._recent.clear()
-        self.assertEqual(state.recent(None), {"latest": 0, "notices": []})
-        state.remember("Codex: Waiting", "Fix it?", "wait", state.notice_url(("codex", "c 1", "wait", "")))
-        state.remember("Pull request: checks failing", "o/r#7", "pr", state.notice_url(("pr", "o/r", 7, "failing")))
-        first = state._recent[0]["id"]
-        self.assertEqual(state.recent(None)["notices"], [])  # a page that saw nothing yet counts from now
-        self.assertEqual([n["url"] for n in state.recent(first - 1)["notices"]], ["/s?tool=codex&id=c%201", "https://github.com/o/r/pull/7"])
-        self.assertEqual(len(state.recent(first)["notices"]), 1)
+        saved = list(alerts._recent)
+        self.addCleanup(lambda: alerts._recent.__setitem__(slice(None), saved))
+        alerts._recent.clear()
+        self.assertEqual(alerts.recent(None), {"latest": 0, "notices": []})
+        alerts.remember("Codex: Waiting", "Fix it?", "wait", state.notice_url(("codex", "c 1", "wait", "")))
+        alerts.remember("Pull request: checks failing", "o/r#7", "pr", state.notice_url(("pr", "o/r", 7, "failing")))
+        first = alerts._recent[0]["id"]
+        self.assertEqual(alerts.recent(None)["notices"], [])  # a page that saw nothing yet counts from now
+        self.assertEqual([n["url"] for n in alerts.recent(first - 1)["notices"]], ["/s?tool=codex&id=c%201", "https://github.com/o/r/pull/7"])
+        self.assertEqual(len(alerts.recent(first)["notices"]), 1)
 
     def test_mac_settings(self):
         ran = []
-        old_run, old_file = state.subprocess.run, state.MAC_FILE
+        old_run, old_file = state.subprocess.run, alerts.MAC_FILE
         state.subprocess.run = lambda args, **kw: ran.append(args[-1])
-        state.MAC_FILE = os.path.join(TMP.name, "mac.json")
+        alerts.MAC_FILE = os.path.join(TMP.name, "mac.json")
         self.addCleanup(setattr, state.subprocess, "run", old_run)
         self.addCleanup(setattr, state, "MAC_FILE", old_file)
-        self.assertTrue(state.mac_alert("T", "M", "wait"))  # no file: on, all kinds, with a sound
+        self.assertTrue(alerts.mac_alert("T", "M", "wait"))  # no file: on, all kinds, with a sound
         self.assertIn('sound name "Glass"', ran[-1])
-        state.save_mac_settings({"mac_on": ["1"], "mac_kinds": ["pr"]})
-        self.assertEqual(json.load(open(state.MAC_FILE)), {"sound": False, "kinds": ["pr"]})
-        self.assertFalse(state.mac_alert("T", "M", "wait"))
-        self.assertTrue(state.mac_alert("T", "M", "pr"))
+        alerts.save_mac_settings({"mac_on": ["1"], "mac_kinds": ["pr"]})
+        self.assertEqual(json.load(open(alerts.MAC_FILE)), {"sound": False, "kinds": ["pr"]})
+        self.assertFalse(alerts.mac_alert("T", "M", "wait"))
+        self.assertTrue(alerts.mac_alert("T", "M", "pr"))
         self.assertNotIn("sound name", ran[-1])
-        state.save_mac_settings({})
-        self.assertFalse(state.mac_alert("T", "M", "pr"))  # off
-        state.save_mac_settings({"mac_on": ["1"], "mac_sound": ["1"], "mac_kinds": list(state.PHONE_KINDS)})
-        self.assertFalse(os.path.exists(state.MAC_FILE))  # all defaults: no file
+        alerts.save_mac_settings({})
+        self.assertFalse(alerts.mac_alert("T", "M", "pr"))  # off
+        alerts.save_mac_settings({"mac_on": ["1"], "mac_sound": ["1"], "mac_kinds": list(alerts.PHONE_KINDS)})
+        self.assertFalse(os.path.exists(alerts.MAC_FILE))  # all defaults: no file
 
     def test_mac_app_shows_alerts_while_it_listens(self):
         ran = []
-        old_run, old_file, old_app = state.subprocess.run, state.MAC_FILE, dict(state._mac_app)
+        old_run, old_file, old_app = state.subprocess.run, alerts.MAC_FILE, dict(alerts._mac_app)
         state.subprocess.run = lambda args, **kw: ran.append(args[-1])
-        state.MAC_FILE = os.path.join(TMP.name, "mac-none.json")
+        alerts.MAC_FILE = os.path.join(TMP.name, "mac-none.json")
         self.addCleanup(setattr, state.subprocess, "run", old_run)
         self.addCleanup(setattr, state, "MAC_FILE", old_file)
-        self.addCleanup(state._mac_app.update, old_app)
-        state._mac_app.update(seen=0, allowed=False)
+        self.addCleanup(alerts._mac_app.update, old_app)
+        alerts._mac_app.update(seen=0, allowed=False)
         chat = state.notice_chat(("codex", "c1", "wait", ""))
-        self.assertTrue(state.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat))
+        self.assertTrue(alerts.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat))
         self.assertEqual(len(ran), 1)  # no app: osascript shows it
-        state.note_mac_app(False)
-        self.assertEqual(state.mac_app_status(), "not_allowed")
-        state.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat)
+        alerts.note_mac_app(False)
+        self.assertEqual(alerts.mac_app_status(), "not_allowed")
+        alerts.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat)
         self.assertEqual(len(ran), 2)  # the app may not notify: osascript still shows it
-        state.note_mac_app(True)
-        state.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat)
+        alerts.note_mac_app(True)
+        alerts.mac_alert("Codex: Waiting", "Fix it?", "wait", "/s?tool=codex&id=c1", chat)
         self.assertEqual(len(ran), 2)  # the app listens: it shows this one
-        self.assertEqual({k: state._recent[-1][k] for k in ("chat", "mac", "sound")}, {"chat": {"tool": "codex", "id": "c1"}, "mac": True, "sound": True})
-        self.assertEqual(state.mac_app_status(time.time() + 60), "not_running")  # it stopped asking: osascript again
+        self.assertEqual({k: alerts._recent[-1][k] for k in ("chat", "mac", "sound")}, {"chat": {"tool": "codex", "id": "c1"}, "mac": True, "sound": True})
+        self.assertEqual(alerts.mac_app_status(time.time() + 60), "not_running")  # it stopped asking: osascript again
 
     def test_quiet_hours_cross_midnight(self):
         from datetime import datetime
         night = {"quiet": ["22:00", "08:00"]}
-        self.assertTrue(state._quiet(night, datetime(2026, 1, 1, 23, 30)))
-        self.assertTrue(state._quiet(night, datetime(2026, 1, 1, 7, 59)))
-        self.assertFalse(state._quiet(night, datetime(2026, 1, 1, 8, 0)))
-        self.assertFalse(state._quiet({}, datetime(2026, 1, 1, 3, 0)))
+        self.assertTrue(alerts._quiet(night, datetime(2026, 1, 1, 23, 30)))
+        self.assertTrue(alerts._quiet(night, datetime(2026, 1, 1, 7, 59)))
+        self.assertFalse(alerts._quiet(night, datetime(2026, 1, 1, 8, 0)))
+        self.assertFalse(alerts._quiet({}, datetime(2026, 1, 1, 3, 0)))
 
 
 if __name__ == "__main__":

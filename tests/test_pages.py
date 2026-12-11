@@ -9,7 +9,7 @@ import unittest
 from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import state, web  # noqa: E402
+import alerts, startup, state, web  # noqa: E402
 
 NOW = time.time()
 VOID = {"meta", "input", "br", "img", "hr", "link"}
@@ -121,25 +121,25 @@ class Pages(unittest.TestCase):
         self.assertIn("git -C /nowhere/app worktree prune", page)
 
     def test_settings_save_and_page(self):
-        old = state.PHONE_FILE
-        state.PHONE_FILE = os.path.join(tempfile.mkdtemp(), "phone.json")
+        old = alerts.PHONE_FILE
+        alerts.PHONE_FILE = os.path.join(tempfile.mkdtemp(), "phone.json")
         self.addCleanup(setattr, state, "PHONE_FILE", old)
         form = {"topic": ["agent-x1"], "server": ["https://ntfy.sh/"], "token": ["tk"], "detail": ["brief"],
                 "phone_kinds": ["wait", "pr"], "quiet_on": ["1"], "quiet_start": ["22:00"], "quiet_end": ["08:00"]}
-        self.assertEqual(state.save_phone_settings(form), "")
-        self.assertEqual(json.load(open(state.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk",
+        self.assertEqual(alerts.save_phone_settings(form), "")
+        self.assertEqual(json.load(open(alerts.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk",
                                                              "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]})
-        self.assertEqual(state.save_phone_settings({**form, "token": [""], "phone_kinds": list(state.PHONE_KINDS), "quiet_on": []}), "")
-        self.assertEqual(json.load(open(state.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk"})  # token kept
+        self.assertEqual(alerts.save_phone_settings({**form, "token": [""], "phone_kinds": list(alerts.PHONE_KINDS), "quiet_on": []}), "")
+        self.assertEqual(json.load(open(alerts.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk"})  # token kept
         page = check(self, web.settings_page({"saved": "1"}))
         self.assertIn("value='agent-x1'", page)
         self.assertIn("class=bn-kind value=wait", page)
         self.assertIn("Saved.", page)
         self.assertNotIn("tk", page.split("Access token")[1][:200])  # the token is never shown
-        self.assertIn("server must be", state.save_phone_settings({**form, "server": ["http://example.com"]}))
-        self.assertIn("topic is", state.save_phone_settings({**form, "topic": ["bad topic"]}))
-        self.assertEqual(state.save_phone_settings({"topic": [""]}), "")
-        self.assertFalse(os.path.exists(state.PHONE_FILE))  # off
+        self.assertIn("server must be", alerts.save_phone_settings({**form, "server": ["http://example.com"]}))
+        self.assertIn("topic is", alerts.save_phone_settings({**form, "topic": ["bad topic"]}))
+        self.assertEqual(alerts.save_phone_settings({"topic": [""]}), "")
+        self.assertFalse(os.path.exists(alerts.PHONE_FILE))  # off
 
     def test_tab_counts_leave_archived_out(self):
         page = self.tab("all")

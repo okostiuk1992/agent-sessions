@@ -5,15 +5,10 @@ import hashlib
 import json
 import re
 import os
-import plistlib
 import shlex
-import shutil
 import sqlite3
 import subprocess
-import sys
 import time
-import threading
-import urllib.request
 from datetime import datetime
 from urllib.parse import quote
 
@@ -21,6 +16,7 @@ from common import FAILED, PROBLEMS, READ, HARNESSES, HOME, _cache, _cached, _ep
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
 from repos import GIT_FAILURES, GIT_TTL, commits_today, github_repos, main_repo, repo_state, worktrees
 from github import my_logins, my_open_prs, prs_today, pull_requests
+from alerts import flush_phone, notify
 
 
 # --- Archive --------------------------------------------------------------
@@ -433,47 +429,6 @@ def find_agent(tool, sid, agent_id):
     return a, a["session"]
 
 
-def notify(title, message, brief="", kind=None, url="/", chat=None):
-    """A notification on this Mac, on your phone when phone.json says so, and
-    in open pages that turned browser notifications on (they read recent())."""
-    mac_alert(title, message, kind, url, chat)
-    send_phone(title, message, brief, kind)
-
-
-_recent = []  # the latest notices, for open pages and the menu bar app: {id, at, title, message, kind, url, chat, mac, sound}
-
-
-def remember(title, message, kind, url, chat=None, mac=False, sound=False):
-    """Keep a notice for the pages and the app that read recent(). chat:
-    {"tool", "id"} when it is about one; mac and sound: whether this Mac shows it, with a sound."""
-    _recent.append({"id": (_recent[-1]["id"] + 1) if _recent else int(time.time() * 1000), "at": time.time(),
-                    "title": title, "message": message, "kind": kind, "url": url, "chat": chat, "mac": mac, "sound": sound})
-    del _recent[:-50]
-
-
-_mac_app = {"seen": 0.0, "allowed": False}  # Agent Sessions.app's last fetch of notices, and whether macOS lets it notify
-
-
-def note_mac_app(allowed):
-    """Agent Sessions.app fetched notices. While it keeps coming and may
-    notify, it shows Mac notifications instead of osascript, so a click can open the chat."""
-    _mac_app.update(seen=time.time(), allowed=allowed)
-
-
-def mac_app_status(now=None):
-    """Who shows this Mac's notifications: "app" (Agent Sessions.app), "not_allowed"
-    (it runs, but macOS does not let it notify: osascript does) or "not_running" (osascript does)."""
-    if (now or time.time()) - _mac_app["seen"] > 15:  # it asks every 3 s
-        return "not_running"
-    return "app" if _mac_app["allowed"] else "not_allowed"
-
-
-def recent(after):
-    """Notices newer than the id after; with no after, none, but the latest id to count from."""
-    latest = _recent[-1]["id"] if _recent else 0
-    return {"latest": latest, "notices": [n for n in _recent if after is not None and n["id"] > after]}
-
-
 def notice_chat(key):
     """The chat a notice is about, {"tool", "id"}, or None for a pull request or a read problem."""
     return None if key[0] in ("pr", "health") else {"tool": key[0], "id": key[1]}
@@ -486,159 +441,9 @@ def notice_url(key):
     return "/" if key[0] == "health" else f"/s?tool={key[0]}&id={quote(key[1])}"
 
 
-PHONE_KINDS = {"wait": "A chat waits for you", "review": "A chat is ready for review", "stalled": "A chat stalled",
-               "overlap": "Two chats edited the same files", "shared": "Two active chats share a folder",
-               "pr": "A pull request fails its checks or gets changes requested", "health": "The page cannot read a harness's data"}
-
-
-def save_phone_settings(form):
-    """Write phone.json from the Settings form, or remove it when the topic is
-    empty (phone notifications off). form: field -> list of values.
-    Returns an error to show, or "" when saved."""
-    one = lambda name: (form.get(name) or [""])[0].strip()
-    topic, server = one("topic"), one("server") or "https://ntfy.sh"
-    if not topic:
-        if os.path.exists(PHONE_FILE):
-            os.remove(PHONE_FILE)
-        return ""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
-        return "A topic is 1 to 64 letters, digits, - or _."
-    if not re.match(r"https://|http://(127\.0\.0\.1|localhost)[:/]", server):
-        return "The server must be an https:// address (or http:// on this Mac)."
-    config = {"topic": topic, "server": server.rstrip("/")}
-    old = _read_json(PHONE_FILE) or {}
-    token = one("token") or ("" if one("clear_token") else old.get("token", ""))
-    if token:
-        config["token"] = token
-    if one("detail") == "full":
-        config["full"] = True
-    kinds = [k for k in form.get("phone_kinds", []) if k in PHONE_KINDS]
-    if len(kinds) != len(PHONE_KINDS):
-        config["kinds"] = kinds
-    if one("quiet_on"):
-        start, end = one("quiet_start"), one("quiet_end")
-        if not all(re.fullmatch(r"[0-2]\d:[0-5]\d", t) for t in (start, end)):
-            return "Quiet hours need a start and an end, such as 22:00 and 08:00."
-        config["quiet"] = [start, end]
-    with open(PHONE_FILE + ".new", "w") as f:
-        json.dump(config, f, indent=1)
-    os.replace(PHONE_FILE + ".new", PHONE_FILE)
-    return ""
-
-
 def notice_kind(key):
     """A notice's kind, as phone.json's "kinds" names them: wait, review, stalled, overlap, shared, pr, health."""
     return key[0] if key[0] in ("pr", "health") else key[2]
-
-
-def _quiet(config, now=None):
-    """Whether now falls in phone.json's quiet hours, e.g. ["22:00", "08:00"] (may cross midnight)."""
-    span = config.get("quiet")
-    if not (isinstance(span, list) and len(span) == 2):
-        return False
-    at = (now or datetime.now()).strftime("%H:%M")
-    start, end = span
-    return start <= at < end if start <= end else at >= start or at < end
-
-
-_held = []  # brief lines held during quiet hours
-
-
-def flush_phone(now=None):
-    """Once quiet hours end, send what they held as one summary, e.g. "While quiet: 2 Waiting for you, 1 Ready for review"."""
-    config = _read_json(PHONE_FILE) or {}
-    if not _held or _quiet(config, now):
-        return None
-    counts = {}
-    for brief in _held:
-        label = brief.split(" · ")[0]
-        counts[label] = counts.get(label, 0) + 1
-    _held.clear()
-    summary = "While quiet: " + ", ".join(f"{n} {label}" for label, n in counts.items())
-    return _post_phone(config, "Agent sessions", summary)
-
-
-MAC_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mac.json")
-
-
-def mac_alert(title, message, kind=None, url="/", chat=None):
-    """A notification on this Mac, unless mac.json turns them off or leaves
-    this kind out: {"off": true, "kinds": ["wait", "pr"], "sound": false}
-    (absent: all kinds, with a sound). Agent Sessions.app shows it while it
-    listens, so a click opens the chat; otherwise osascript does. Either way
-    the notice is kept for recent(). Returns whether this Mac shows it."""
-    config = _read_json(MAC_FILE) or {}
-    show = config.get("off") is not True and not (isinstance(config.get("kinds"), list) and kind and kind not in config["kinds"])
-    sound = config.get("sound") is not False
-    remember(title, message, kind, url, chat, mac=show, sound=sound)
-    if show and mac_app_status() != "app":
-        script = f"display notification {json.dumps(message)} with title {json.dumps(title)}{' sound name \"Glass\"' if sound else ''}"
-        subprocess.run(["osascript", "-e", script], check=False)  # best effort: a notification macOS refuses is not worth stopping for
-    return show
-
-
-def save_mac_settings(form):
-    """Write mac.json from the Settings form; with everything at its default, remove it."""
-    config = {}
-    if not form.get("mac_on"):
-        config["off"] = True
-    if not form.get("mac_sound"):
-        config["sound"] = False
-    kinds = [k for k in form.get("mac_kinds", []) if k in PHONE_KINDS]
-    if len(kinds) != len(PHONE_KINDS):
-        config["kinds"] = kinds
-    if not config:
-        if os.path.exists(MAC_FILE):
-            os.remove(MAC_FILE)
-        return ""
-    with open(MAC_FILE + ".new", "w") as f:
-        json.dump(config, f, indent=1)
-    os.replace(MAC_FILE + ".new", MAC_FILE)
-    return ""
-
-
-PHONE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone.json")
-
-
-def send_phone(title, message, brief, kind=None):
-    """Send a notification through ntfy when phone.json names a topic:
-    {"topic": "…", "server": "https://ntfy.sh", "token": "…", "full": false,
-    "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]}. "kinds" picks
-    which notices go to the phone (all by default); during "quiet" hours they
-    are held and sent as one summary when the hours end.
-    Off without the file. By default only the brief line goes out (the kind
-    of notice and the project or repository), no prompt, question or PR title;
-    "full": true sends what the Mac shows. Sent from a thread of its own, so
-    a slow network never holds the scan up. Returns that thread, or None."""
-    config = _read_json(PHONE_FILE) or {}
-    if not config.get("topic"):
-        return None
-    if isinstance(config.get("kinds"), list) and kind and kind not in config["kinds"]:
-        return None  # a kind you keep on the Mac
-    if _quiet(config):
-        _held.append(brief or title)
-        return None
-    full = config.get("full") is True
-    return _post_phone(config, title if full else "Agent sessions", message if full else brief or title)
-
-
-def _post_phone(config, title, message):
-    """Post one notification to the ntfy topic, from a thread of its own; returns the thread."""
-    if not config.get("topic"):
-        return None
-    data = json.dumps({"topic": config["topic"], "title": title, "message": message}).encode()
-    headers = {"Content-Type": "application/json", **({"Authorization": f"Bearer {config['token']}"} if config.get("token") else {})}
-    request = urllib.request.Request(config.get("server", "https://ntfy.sh").rstrip("/"), data=data, headers=headers)
-
-    def post():
-        try:
-            urllib.request.urlopen(request, timeout=10).close()
-        except OSError as error:  # best effort: the network may be down; server.log keeps the reason
-            print("phone notification:", error, flush=True)
-
-    thread = threading.Thread(target=post, daemon=True)
-    thread.start()
-    return thread
 
 
 _open_prs = None  # the watcher's latest open_pull_requests(); None until its first pass
@@ -951,91 +756,6 @@ def summarize_today(chats, project):
     return sorted(days.items(), key=lambda item: item[1]["latest"], reverse=True), totals
 
 
-def read_mac_settings():
-    return _read_json(MAC_FILE) or {}
-
-
-def read_phone_settings():
-    return _read_json(PHONE_FILE) or {}
-
-
-# --- Startup: the page at login, and the menu bar icon ------------------------
-HERE = os.path.dirname(os.path.abspath(__file__))
-SERVER_LABEL, TRAY_LABEL = "local.agent-sessions.server", "local.agent-sessions.tray"
-TRAY_SOURCE = os.path.join(HERE, "tray", "AgentSessionsTray.swift")
-TRAY_ICON = os.path.join(HERE, "tray", "AppIcon.icns")  # drawn by tray/make_icon.swift
-TRAY_BUNDLE = "/Applications/Agent Sessions.app"  # an app, so it shows in Applications and in System Settings → Menu Bar
-TRAY_APP = os.path.join(TRAY_BUNDLE, "Contents", "MacOS", "AgentSessions")
-
-
-def _launch_agent(label):
-    return os.path.join(HOME, "Library", "LaunchAgents", f"{label}.plist")
-
-
-def read_startup():
-    """Whether the page starts at login and the menu bar icon shows: their LaunchAgents exist."""
-    return {"login": os.path.exists(_launch_agent(SERVER_LABEL)), "tray": os.path.exists(_launch_agent(TRAY_LABEL))}
-
-
-def _write_launch_agent(label, settings):
-    os.makedirs(os.path.dirname(_launch_agent(label)), exist_ok=True)
-    with open(_launch_agent(label), "wb") as f:
-        plistlib.dump({"Label": label, "RunAtLoad": True, **settings}, f)
-
-
-def set_login_start(on):
-    """Start the page when you log in, through a LaunchAgent, or stop doing
-    so. macOS restarts it if it crashes, not when sessions-stop ends it (exit
-    status 0). It takes effect at the next login: the page running now keeps running."""
-    if not on:
-        if os.path.exists(_launch_agent(SERVER_LABEL)):
-            os.remove(_launch_agent(SERVER_LABEL))
-        return ""
-    log = os.path.join(HERE, "server.log")
-    _write_launch_agent(SERVER_LABEL, {"ProgramArguments": [sys.executable, os.path.join(HERE, "sessions.py")], "WorkingDirectory": HERE,
-                                       "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 10, "StandardOutPath": log,
-                                       "StandardErrorPath": log, "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}})
-    return ""
-
-
-def set_menu_bar_icon(on):
-    """Show the menu bar icon now and at each login, building it first when
-    its source changed; or quit it and stop starting it. Returns what went wrong, or ""."""
-    domain = f"gui/{os.getuid()}"
-    # Best effort: an icon that is not running has nothing to stop.
-    subprocess.run(["launchctl", "bootout", f"{domain}/{TRAY_LABEL}"], capture_output=True)
-    if not on:
-        if os.path.exists(_launch_agent(TRAY_LABEL)):
-            os.remove(_launch_agent(TRAY_LABEL))
-        return ""
-    if not os.path.exists(TRAY_APP) or os.path.getmtime(TRAY_APP) < max(os.path.getmtime(TRAY_SOURCE), os.path.getmtime(TRAY_ICON)):
-        error = build_menu_bar_app()
-        if error:
-            return error
-    _write_launch_agent(TRAY_LABEL, {"ProgramArguments": [TRAY_APP], "ProcessType": "Interactive",
-                                     "StandardErrorPath": os.path.join(HERE, "tray.log")})
-    started = subprocess.run(["launchctl", "bootstrap", domain, _launch_agent(TRAY_LABEL)], capture_output=True, text=True)
-    return "" if started.returncode == 0 else f"Saved for the next login, but it did not start now: {started.stderr.strip()}"
-
-
-def build_menu_bar_app():
-    """Build Agent Sessions.app in /Applications from tray/AgentSessionsTray.swift:
-    an Info.plist that keeps it out of the Dock (LSUIElement), its icon, the
-    compiled program, and an ad-hoc signature. Returns what went wrong, or ""."""
-    os.makedirs(os.path.dirname(TRAY_APP), exist_ok=True)
-    os.makedirs(os.path.join(TRAY_BUNDLE, "Contents", "Resources"), exist_ok=True)
-    shutil.copyfile(TRAY_ICON, os.path.join(TRAY_BUNDLE, "Contents", "Resources", "AppIcon.icns"))
-    with open(os.path.join(TRAY_BUNDLE, "Contents", "Info.plist"), "wb") as f:
-        plistlib.dump({"CFBundleIdentifier": TRAY_LABEL, "CFBundleName": "Agent Sessions", "CFBundleDisplayName": "Agent Sessions",
-                       "CFBundleExecutable": "AgentSessions", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0",
-                       "CFBundleVersion": "1", "CFBundleIconFile": "AppIcon", "LSUIElement": True, "LSMinimumSystemVersion": "13.0"}, f)
-    for step in (["swiftc", "-O", TRAY_SOURCE, "-o", TRAY_APP], ["codesign", "--force", "--sign", "-", TRAY_BUNDLE]):
-        done = subprocess.run(step, capture_output=True, text=True, timeout=600)
-        if done.returncode:
-            return f"Could not build the menu bar app ({step[0]}): {(done.stderr.strip().splitlines() or ['failed'])[-1]}"
-    return ""
-
-
 def summarize_status():
     """For the menu bar icon: chats by status, the ones to look at (waiting,
     stalled, ready for review; at most 15), every one of those by "tool:id"
@@ -1048,14 +768,3 @@ def summarize_status():
                        "project": os.path.basename(project_of(s)), "url": f"/s?tool={s['tool']}&id={quote(s['id'])}"} for s in look[:15]],
             "statuses": {f"{s['tool']}:{s['id']}": s["status"] for s in look},
             "problems": [f"Cannot read {source}" for source in health_problems()]}
-
-
-def save_startup_settings(form):
-    """Apply the Settings form's Startup switches, changing only what changed. Returns what went wrong, or ""."""
-    now = read_startup()
-    errors = []
-    if bool(form.get("login_start")) != now["login"]:
-        errors.append(set_login_start(bool(form.get("login_start"))))
-    if bool(form.get("menu_bar")) != now["tray"]:
-        errors.append(set_menu_bar_icon(bool(form.get("menu_bar"))))
-    return " ".join(e for e in errors if e)

@@ -4,7 +4,7 @@ import os
 import unittest
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-LAYERS = {"common": 0, "harness": 1, "repos": 1, "github": 1, "state": 2, "web": 3, "sessions": 4}
+LAYERS = {"common": 0, "harness": 1, "repos": 1, "github": 1, "alerts": 1, "startup": 1, "state": 2, "web": 3, "sessions": 4}
 
 
 def imports(module):
