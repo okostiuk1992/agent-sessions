@@ -28,7 +28,7 @@ The page also warns when two chats edited the same files, when two active chats 
 
 ## Start at login and the menu bar
 
-In **Settings → Startup**: start the page when you log in (macOS restarts it after a crash), and show an icon in the menu bar with how many chats wait for you and the chats to look at. The icon is a small native app built on this Mac the first time (it needs the Xcode Command Line Tools).
+In **Settings → Startup**: start the page when you log in (macOS restarts it after a crash), and show an icon in the menu bar with how many chats wait for you and the chats to look at. The icon is a small native app, **Agent Sessions** in Applications, built on this Mac the first time (it needs the Xcode Command Line Tools). ⌘-drag it in the menu bar to move it; System Settings → Menu Bar can show or hide it.
 
 ## Notifications
 

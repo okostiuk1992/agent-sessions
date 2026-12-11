@@ -1,6 +1,6 @@
 // Agent sessions in the menu bar: how many chats wait for you, and the chats to look at.
 // It polls the local page's /summary every 5 s; a click opens a chat's page in the browser.
-// Built by the page's Settings (Startup card): swiftc -O tray/AgentSessionsTray.swift -o tray/AgentSessions
+// Built by the page's Settings (Startup card) into /Applications/Agent Sessions.app: state.build_menu_bar_app.
 import AppKit
 
 let base = URL(string: "http://127.0.0.1:7340")!
