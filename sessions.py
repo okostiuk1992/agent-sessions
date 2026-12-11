@@ -1233,7 +1233,10 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in headers:
             self.send_header(k, v)
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the browser moved on (a reload, or an app opening) before the answer arrived
 
     def do_GET(self):
         url = urlparse(self.path)
