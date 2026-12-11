@@ -93,7 +93,7 @@ def _last_paragraph(text):
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
 def _new_session(tool, path, sid=""):
     return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
-            "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "review_calls": [], "ask": "", "approval": "",
+            "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "review_calls": [], "background_reviews": {}, "ask": "", "approval": "",
             "parent": "", "agent": "", "task": "", "review_run": "", "started": None, "updated": _iso(os.path.getmtime(path))}
 
 
@@ -131,6 +131,7 @@ def shell_writes(command, cwd):
 
 # codex exec / agy run as a command: at a line start or after && || ; | $(, maybe after VAR=… or timeout N.
 REVIEW_CALL = re.compile(r"(?m)(?:^|&&|\|\||;|\||\$\()\s*(?:\w+=\S*\s+)*(?:timeout\s+\S+\s+)?(?:codex\s+exec|agy)\b")
+TASK_CALL = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")  # in Claude Code's <task-notification> for a background command
 ENTITY = re.compile(r"&#(x[0-9a-fA-F]+|\d+);")
 
 
@@ -188,12 +189,17 @@ def parse_claude(path, sidechain=False):
                 if block.get("name") == "Bash" and REVIEW_CALL.search((block.get("input") or {}).get("command") or ""):
                     # A review by another harness (codex exec, agy -p): its run is listed under this chat.
                     s["review_calls"].append((_epoch(d.get("timestamp")) or 0, block["input"]["command"]))
+                    if block["input"].get("run_in_background"):  # running until a task notification names this call
+                        s["background_reviews"][block.get("id")] = _epoch(d.get("timestamp")) or 0
                 if block.get("name") == "Bash":  # files a command writes, as far as its text shows
                     for written in shell_writes((block.get("input") or {}).get("command"), d.get("cwd") or s["cwd"]):
                         s["edited"][written] = (_epoch(d.get("timestamp")) or 0, d.get("gitBranch") or "", d.get("cwd") or "")
             elif block.get("type") == "tool_result":
                 s["done"].add(block.get("tool_use_id"))
                 s["turn_open"] = True  # the agent goes on with the result
+        if d.get("type") == "user" and "<task-notification>" in _text(m.get("content")):  # a background command ended
+            for call in TASK_CALL.findall(_text(m.get("content"))):
+                s["background_reviews"].pop(call, None)
         if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
             # Text the app adds as if you wrote it (hook feedback, skills, other sessions' messages, summaries) is a note.
             role = "note" if d.get("isMeta") or d.get("isCompactSummary") else "user"
@@ -399,7 +405,7 @@ def antigravity_sessions():
             # turn_open: the chat's own status stays IDLE while a sub-agent it started runs; not_fully_idle covers both.
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
-                          "pending": [], "mtime": stamp, "question": "", "ask": "", "tokens": {}, "review_calls": [],
+                          "pending": [], "mtime": stamp, "question": "", "ask": "", "tokens": {}, "review_calls": [], "background_reviews": {},
                           "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
                           "approval": approval_request(raw), "parent": "", "agent": "", "task": "", "review_run": "", "started": None}
             found[cid]["created"] = _created(raw)

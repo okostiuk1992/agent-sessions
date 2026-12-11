@@ -193,21 +193,29 @@ class Projects(unittest.TestCase):
 
 class SideSessions(unittest.TestCase):
     def test_parent_waits_for_working_child(self):
-        parent = {"tool": "claude", "id": "p", "status": "review", "detail": "Ready", "agents": []}
-        child = {"tool": "claude", "id": "c", "status": "active", "detail": "", "agents": []}
+        parent = {"tool": "claude", "id": "p", "status": "review", "detail": "Ready", "agents": [], "background_reviews": {}}
+        child = {"tool": "claude", "id": "c", "status": "active", "detail": "", "agents": [], "background_reviews": {}}
         records = {"p": {"sessionId": "local_p"}, "c": {"sessionId": "local_c", "spawnedFrom": {"sessionId": "local_p"}}}
-        state.hold_for_side_sessions([parent, child], records)
+        state.hold_for_side_sessions([parent, child], records, 0)
         self.assertEqual((parent["children"], parent["status"]), (1, "idle"))
         parent.update(status="review", detail="Ready")
         child["status"] = "idle"
-        state.hold_for_side_sessions([parent, child], records)
+        state.hold_for_side_sessions([parent, child], records, 0)
         self.assertEqual((parent["children"], parent["status"], parent["detail"]), (0, "review", "Ready"))
 
     def test_running_sub_agent_holds_review(self):
         s = {"tool": "codex", "id": "x", "status": "review", "detail": "Finished: 2 files changed",
-             "agents": [{"name": "Zeno", "task": "", "running": True, "at": 0}]}
-        state.hold_for_side_sessions([s], {})
+             "agents": [{"name": "Zeno", "task": "", "running": True, "at": 0}], "background_reviews": {}}
+        state.hold_for_side_sessions([s], {}, 0)
         self.assertEqual(s["status"], "idle")
+
+    def test_background_review_holds_review_until_it_must_have_died(self):
+        s = {"tool": "claude", "id": "x", "status": "review", "detail": "Finished", "agents": [], "background_reviews": {"call": 1000}}
+        state.hold_for_side_sessions([s], {}, 1000 + state.REVIEW_RUN_LIMIT)
+        self.assertEqual(s["status"], "idle")
+        s.update(status="review")
+        state.hold_for_side_sessions([s], {}, 1001 + state.REVIEW_RUN_LIMIT)
+        self.assertEqual(s["status"], "review")
 
 
 class SubAgents(unittest.TestCase):

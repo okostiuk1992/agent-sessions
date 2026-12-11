@@ -162,6 +162,11 @@ class RealCases(unittest.TestCase):
         self.assertNotIn("codex:codex-exec", self.chats)
         self.assertNotIn("agy:agy-headless", self.chats)
 
+    def test_review_held_while_a_background_review_command_runs(self):
+        # codex exec --ephemeral writes no session file: the transcript's own record of the background command is all there is.
+        self.assertEqual(self.status("claude:claude-bg-review"), ("idle", ""))
+        self.assertEqual(self.status("claude:claude-bg-review-done"), ("review", "Finished: 1 file changed since your last message"))
+
     def test_desktop_review_held_while_its_side_session_works(self):
         self.assertEqual(self.status("claude:claude-side"), ("active", ""))
         self.assertEqual((self.chats["claude:claude-parent"]["status"], self.chats["claude:claude-parent"]["children"]), ("idle", 1))

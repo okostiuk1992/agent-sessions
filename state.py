@@ -148,7 +148,7 @@ def all_sessions():
             files = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s["work"])
             if s["status"] == "idle":
                 s["status"], s["detail"] = "review", f"Idle with {files} changed file{'s' if files != 1 else ''} in its project"
-    hold_for_side_sessions(sessions, records)
+    hold_for_side_sessions(sessions, records, now)
     apply_reviewed(sessions, now)
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
 
@@ -159,6 +159,7 @@ RECENT = 24 * 3600  # show chats with activity in the last day
 STALE = 10 * 60  # an open turn with no writes for this long was interrupted, not running
 
 
+REVIEW_RUN_LIMIT = 30 * 60  # a background review with no task notification by then died with its chat
 IDLE = 60  # seconds without activity before a finished turn counts as finished
 
 
@@ -310,11 +311,11 @@ def count_tokens_today(sessions):
         s["tokens_today"] = [sum(d.get(today, [0, 0])[i] for d in days) for i in (0, 1)]
 
 
-def hold_for_side_sessions(sessions, records):
+def hold_for_side_sessions(sessions, records, now):
     """Set s["children"], how many side sessions a Claude desktop chat started
     are still working (their record's spawnedFrom names it). Such a chat is
     not ready for review yet, whatever its own last turn said; nor is one with
-    a sub-agent still running."""
+    a sub-agent or a background review command still running."""
     record = lambda s: (records.get(s["id"]) or {}) if s["tool"] == "claude" else {}
     by_local = {record(s).get("sessionId"): s for s in sessions if record(s)}
     for s in sessions:
@@ -324,8 +325,9 @@ def hold_for_side_sessions(sessions, records):
         if parent and s["status"] == "active":
             parent["children"] += 1
     for s in sessions:
-        # Nor is a chat whose own sub-agents still run.
-        if s["status"] == "review" and (s["children"] or any(a["running"] for a in s["agents"])):
+        # Nor is a chat whose own sub-agents or background reviews (codex exec --ephemeral leaves no file to list) still run.
+        reviewing = any(now - at <= REVIEW_RUN_LIMIT for at in s["background_reviews"].values())
+        if s["status"] == "review" and (s["children"] or reviewing or any(a["running"] for a in s["agents"])):
             s["status"], s["detail"] = "idle", ""
 
 
