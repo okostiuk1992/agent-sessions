@@ -897,7 +897,8 @@ def _rows(sessions, in_project=False, group=""):
         search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
         first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
         dot = "<span class=live title='Active now'></span>" if s["active"] else ""
-        wait = f"<span class=wait>{html.escape(s['waiting'])}</span>" if s["waiting"] else ""
+        # How long it has waited: the page's script counts from its last activity and keeps it current.
+        wait = f"<span class=wait>{html.escape(s['waiting'])}<span class=since data-t={int(s['ts'])}></span></span>" if s["waiting"] else ""
         if s["children"]:
             wait += f"<span class=kids>{s['children']} side session{'s' if s['children'] != 1 else ''} working</span>"
         if s["stalled"] and group != "stalled":
@@ -976,13 +977,15 @@ def _group(title, sessions, key, projects_of=None, heading=True):
     headings; a chat listed under several projects appears under each."""
     if not sessions:
         return ""
+    # Newest activity first; chats waiting for you longest-waiting first, since their last activity.
+    oldest_first = key == "waiting"
+    sessions = sorted(sessions, key=lambda c: c["ts"], reverse=not oldest_first)
     if projects_of:
         projects = {}
         for s in sessions:
             for name in projects_of(s):
                 projects.setdefault(name, []).append(s)
-        # Newest activity first, whatever order the chats came in.
-        projects = dict(sorted(projects.items(), key=lambda item: max(c["ts"] for c in item[1]), reverse=True))
+        projects = dict(sorted(projects.items(), key=lambda item: item[1][0]["ts"], reverse=not oldest_first))
         body = "".join(_project_section(key, name, len(items), f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table>")
                        for name, items in projects.items())
     else:

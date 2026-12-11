@@ -20,3 +20,6 @@ setInterval(async()=>{if(q.value||document.visibilityState!=='visible')return;
 try{if(await(await fetch('/version',{cache:'no-store'})).text()!==shown)location.reload();}catch(e){}},2000);
 // "Show all projects" on an empty, filtered tab.
 for(const a of document.querySelectorAll('[data-reset]'))a.addEventListener('click',e=>{e.preventDefault();document.cookie='project=;path=/;max-age=0;samesite=strict';location.reload();});
+// "· 12 min" after each waiting reason, kept current.
+const ago=t=>{const m=Math.floor((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';};
+const tick=()=>{for(const e of document.querySelectorAll('.since'))e.textContent=' · '+ago(+e.dataset.t);};tick();setInterval(tick,30000);
