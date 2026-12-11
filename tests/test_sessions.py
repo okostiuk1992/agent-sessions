@@ -76,6 +76,9 @@ class ClaudeTranscript(unittest.TestCase):
         advice = "GitHub rejected the push.\n\nTo keep those commits, run:\n\n```sh\ngit reset --keep origin/master?\n```\n\nI left your files unchanged."
         self.assertEqual(state.asks(advice), ("", ""))
         self.assertEqual(state.asks("Why did it fail? The cache was stale.\n\nFixed it."), ("", ""))  # answered itself
+        sign_in = "Claude requires sign-in to view the artifact. Please sign in in the browser tab I opened and return control."
+        self.assertEqual(state.asks(sign_in)[0], "Needs you to act")
+        self.assertEqual(state.asks("Added the notes.\n\nPlease note the tag moved."), ("", ""))
 
     def test_last_line_question(self):
         s = harness.parse_claude(transcript([

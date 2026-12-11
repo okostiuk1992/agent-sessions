@@ -337,6 +337,10 @@ CONFIRM = re.compile(r"\b(please confirm|confirm (?:the|that|which|whether|if)|n
                      r"|should I|shall I|do you want|would you like|want me to|let me know (?:if|whether|which))\b", re.I)
 
 
+# A request to do something: sign in, approve, attach, run…; "please note/see/refer/find" only point at text.
+ACT = re.compile(r"\bplease (?!note\b|see\b|refer\b|find\b)[a-z]+|\breturn control\b|\bwaiting for (?:you|your)\b|\bonce you(?:'ve| have)?\b", re.I)
+
+
 def asks(text):
     """(reason, paragraph) when a final message asks you something, else ("", "").
     Agents put the question first or last, so only those paragraphs count;
@@ -345,6 +349,8 @@ def asks(text):
     for p in paragraphs[:1] + paragraphs[-1:]:
         if CONFIRM.search(p):
             return ("Asks you to confirm" if "confirm" in p.lower() else "Asked you a question"), p
+        if ACT.search(p):
+            return "Needs you to act", p
         if re.search(r"\?[*_`)\]]*\s*$", p, re.M):
             return "Asked you a question", p
     return "", ""
