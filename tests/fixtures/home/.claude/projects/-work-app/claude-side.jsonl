@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "@-250@", "cwd": "/work/app", "message": {"role": "user", "content": "Follow-up: fix the chevron"}}
+{"type": "assistant", "timestamp": "@-20@", "cwd": "/work/app", "message": {"id": "m11", "model": "claude-test", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "s1", "name": "Bash", "input": {"command": "npm test"}}], "usage": {"input_tokens": 10, "cache_read_input_tokens": 900, "output_tokens": 90}}}

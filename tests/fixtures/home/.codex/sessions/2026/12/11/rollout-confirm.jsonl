@@ -1,0 +1,7 @@
+{"timestamp": "@-600@", "type": "session_meta", "payload": {"id": "codex-confirm", "cwd": "/work/app", "originator": "Codex Desktop", "source": "vscode", "thread_source": "user", "git": {"branch": "main"}}}
+{"timestamp": "@-302@", "type": "turn_context", "payload": {"cwd": "/work/app", "model": "gpt-test"}}
+{"timestamp": "@-302@", "type": "event_msg", "payload": {"type": "task_started"}}
+{"timestamp": "@-301@", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Roll out the release"}]}}
+{"timestamp": "@-301@", "type": "event_msg", "payload": {"type": "token_count", "info": {"last_token_usage": {"total_tokens": 1200, "cached_input_tokens": 1000}}}}
+{"timestamp": "@-300@", "type": "response_item", "payload": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Please confirm **`v1.2.3`** for the production rollout. I checked the tag against the manifest.\n\n### Draft release summary\n\n- One change.\n- Another change.\n\n[Changes since v1.2.2](https://example.com/compare)"}]}}
+{"timestamp": "@-300@", "type": "event_msg", "payload": {"type": "task_complete", "last_agent_message": "Please confirm **`v1.2.3`** for the production rollout. I checked the tag against the manifest.\n\n### Draft release summary\n\n- One change.\n- Another change.\n\n[Changes since v1.2.2](https://example.com/compare)"}}

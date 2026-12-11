@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "@-300@", "cwd": "/work/app", "message": {"role": "user", "content": "Review the diff"}}
+{"type": "assistant", "timestamp": "@-290@", "cwd": "/work/app", "message": {"id": "m8", "model": "claude-test", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "a1", "name": "Agent", "input": {"description": "Review the diff", "subagent_type": "reviewer"}}], "usage": {"input_tokens": 10, "cache_read_input_tokens": 900, "output_tokens": 90}}}
