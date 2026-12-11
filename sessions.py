@@ -294,23 +294,25 @@ def antigravity_sessions():
                 if os.path.exists(db + suffix):
                     shutil.copy(db + suffix, os.path.join(tmp, "s.db" + suffix))
             con = sqlite3.connect(os.path.join(tmp, "s.db"))
-            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status,raw_summary"
+            rows = con.execute("SELECT conversation_id,title,preview,workspace_uris,last_modified_time,step_count,status,raw_summary,not_fully_idle"
                                " FROM conversation_summaries WHERE nesting_depth=0").fetchall()
             # One-shot runs of the agy command (agy -p "…"): started from the command line, with no
             # turn of yours after the prompt. They are jobs, not chats; only the app's file says so.
             headless.update(cid for cid, in con.execute("SELECT conversation_id FROM conversation_summaries"
                                                          " WHERE source='CORTEX_TRAJECTORY_SOURCE_CLI' AND last_user_input_step_index<0"))
             con.close()
-        for cid, title, preview, workspaces, updated, steps, status, raw in rows:
+        for cid, title, preview, workspaces, updated, steps, status, raw, busy in rows:
             try:
                 uris = json.loads(workspaces or "[]")
             except ValueError:
                 uris = (workspaces or "").split(",")
             cwd = unquote(uris[0]).removeprefix("file://") if uris else ""
             stamp = datetime.fromisoformat(str(updated)).timestamp()
+            # turn_open: the chat's own status stays IDLE while a sub-agent it started runs; not_fully_idle covers both.
             found[cid] = {"tool": "agy", "id": cid, "cwd": cwd, "models": [], "updated": _iso(stamp), "ts": stamp,
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
-                          "pending": [], "turn_open": status == "CASCADE_RUN_STATUS_RUNNING", "prs": set(), "edited": {},
+                          "pending": [],
+                          "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
                           "question": approval_request(raw)}
             found[cid]["ask"] = "Waiting for your approval" if found[cid]["question"] else ""
     return [s for cid, s in found.items() if cid not in headless]
