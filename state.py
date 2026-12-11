@@ -192,7 +192,7 @@ def waiting_question(s):
         return s["question"] if s["waiting"] else ""
     if not s["messages"] or s["messages"][-1][0] != "assistant":
         return ""
-    last = _last_paragraph(s["messages"][-1][1])
+    last = asks(s["messages"][-1][1])[1] or _last_paragraph(s["messages"][-1][1])
     return "" if last == s["waiting"] else last
 
 
@@ -328,10 +328,26 @@ def waiting_reason(s, now, record=None):
         return desktop_waiting(record)
     last = s["messages"][-1] if s["messages"] else None
     if last and last[0] == "assistant" and not s["pending"] and not s["turn_open"]:
-        tail = last[1].strip().splitlines()[-1].strip() if last[1].strip() else ""
-        if tail.endswith("?"):
-            return "Asked you a question"
+        return asks(last[1])[0]
     return ""
+
+
+# A finished turn that asks you something: a request to confirm or decide, or a sentence ending in "?".
+CONFIRM = re.compile(r"\b(please confirm|confirm (?:the|that|which|whether|if)|need your (?:confirmation|approval|go-ahead|decision|answer)"
+                     r"|should I|shall I|do you want|would you like|want me to|let me know (?:if|whether|which))\b", re.I)
+
+
+def asks(text):
+    """(reason, paragraph) when a final message asks you something, else ("", "").
+    Agents put the question first or last, so only those paragraphs count;
+    code blocks are left out."""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", re.sub(r"```.*?```", "", text, flags=re.S)) if p.strip()]
+    for p in paragraphs[:1] + paragraphs[-1:]:
+        if CONFIRM.search(p):
+            return ("Asks you to confirm" if "confirm" in p.lower() else "Asked you a question"), p
+        if re.search(r"\?[*_`)\]]*\s*$", p, re.M):
+            return "Asked you a question", p
+    return "", ""
 
 
 def resume_command(s):

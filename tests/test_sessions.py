@@ -68,6 +68,15 @@ class ClaudeTranscript(unittest.TestCase):
         s = harness.parse_claude(transcript(lines + [claude("user", "yes")]))
         self.assertEqual(state.waiting_reason(s, time.time()), "")
 
+    def test_request_in_first_or_last_paragraph(self):
+        confirm = "Please confirm **`v26.12.4`** for the rollout. I checked the tags.\n\n### Draft\n\n- one\n- two\n\n[Changes](https://x)"
+        self.assertEqual(state.asks(confirm)[0], "Asks you to confirm")
+        self.assertTrue(state.asks(confirm)[1].startswith("Please confirm"))
+        self.assertEqual(state.asks("Done.\n\nWant me to open a PR for it?")[0], "Asked you a question")
+        advice = "GitHub rejected the push.\n\nTo keep those commits, run:\n\n```sh\ngit reset --keep origin/master?\n```\n\nI left your files unchanged."
+        self.assertEqual(state.asks(advice), ("", ""))
+        self.assertEqual(state.asks("Why did it fail? The cache was stale.\n\nFixed it."), ("", ""))  # answered itself
+
     def test_last_line_question(self):
         s = harness.parse_claude(transcript([
             claude("user", "Check"),
