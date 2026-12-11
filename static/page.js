@@ -11,7 +11,7 @@ for(const d of document.querySelectorAll('details'))d.hidden=!d.querySelector('t
 if(t)for(const d of document.querySelectorAll('details:not([hidden])'))d.open=true;}
 q.addEventListener('input',filter);
 // Remember which groups you opened or closed.
-const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{}');
+const KEY='groups:'+location.search;const saved=stored(sessionStorage,KEY,{});
 for(const d of document.querySelectorAll('details')){if(d.dataset.key in saved)d.open=saved[d.dataset.key];
 d.addEventListener('toggle',()=>{if(!q.value){saved[d.dataset.key]=d.open;sessionStorage.setItem(KEY,JSON.stringify(saved));}});}
 // Reload when what the page shows has changed (the server rescans every 5 s), unless you are searching.

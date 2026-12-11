@@ -14,7 +14,7 @@ chip.textContent=on?'On':p==='denied'?'Blocked':'Off';chip.className='chip '+(on
 document.getElementById('bn-on').onclick=()=>Notification.requestPermission().then(p=>{if(p==='granted')localStorage.setItem('notify','on');show();});
 document.getElementById('bn-off').onclick=()=>{localStorage.setItem('notify','off');show();};
 document.getElementById('bn-test').onclick=()=>{if(permission()==='granted')new Notification('Agent sessions',{body:'Test: notifications in this browser work'});else show();};
-const kinds=JSON.parse(localStorage.getItem('notify-kinds')||'null'),boxes=[...document.querySelectorAll('.bn-kind')];
+const kinds=stored(localStorage,'notify-kinds',null),boxes=[...document.querySelectorAll('.bn-kind')];
 for(const b of boxes){b.checked=!kinds||kinds.includes(b.value);
 b.onchange=()=>localStorage.setItem('notify-kinds',JSON.stringify(boxes.filter(x=>x.checked).map(x=>x.value)));}
 show();

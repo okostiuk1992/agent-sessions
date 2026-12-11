@@ -28,6 +28,8 @@ with open(os.path.join(STATIC, "page.js")) as _f:
     JS = _f.read()
 
 
+with open(os.path.join(STATIC, "stored.js")) as _f:
+    STORED_JS = f"<script>{_f.read()}</script>"
 with open(os.path.join(STATIC, "notify.js")) as _f:
     NOTIFY_JS = f"<script>{_f.read()}</script>"
 with open(os.path.join(STATIC, "settings.js")) as _f:
@@ -41,7 +43,7 @@ with open(os.path.join(STATIC, "collapse.js")) as _f:
 
 
 def page(title, body):
-    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style></head><body><main>{body}</main>{NOTIFY_JS}</body></html>"
+    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style>{STORED_JS}</head><body><main>{body}</main>{NOTIFY_JS}</body></html>"
 
 
 ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on this page (Claude Code has no archive command)",
@@ -262,14 +264,12 @@ def _worktrees_html(trees):
     for name, items in by_project.items():
         rows = []
         for t in sorted(items, key=lambda t: t["at"]):
-            if t["missing"]:
+            if t["status"] == "gone":
                 state_html, command = "<span class=stall>folder gone</span>", f"git -C {shlex.quote(t['main'])} worktree prune"
-            elif t["safe"]:
+            elif t["status"] == "safe":
                 state_html, command = "<span class=review>safe to remove</span>", f"git -C {shlex.quote(t['main'])} worktree remove {shlex.quote(t['path'])}"
             else:
-                why = [w for w in ("chat working in it" if t["busy"] else "", f"{t['dirty']} uncommitted" if t["dirty"] else "",
-                                    f"{t['unpushed']} not pushed" if t["unpushed"] else "") if w]
-                state_html, command = f"<span class=work>{', '.join(why)}</span>", ""
+                state_html, command = f"<span class=work>{', '.join(t['reasons'])}</span>", ""
             idle = f"last commit {datetime.fromtimestamp(t['at']):%b %-d, %H:%M}" if t["at"] else ""
             rows.append(f"<div class=tree><div><b>{html.escape(t['branch'])}</b> <span class=muted>{html.escape(t['path'].replace(HOME, '~'))}</span></div>"
                         f"<div class=muted>{state_html} {idle}</div>{f'<code>{html.escape(command)}</code>' if command else ''}</div>")
@@ -401,7 +401,7 @@ def index_page(group, project=""):
     tabs.append(("today", "Today", len(day_chats)))
     trees = list_worktrees(all_projects if not project else [project], sessions)
     if trees or group == "worktrees":
-        tabs.append(("worktrees", "Worktrees", sum(t["safe"] for _, t in trees)))
+        tabs.append(("worktrees", "Worktrees", sum(t["status"] == "safe" for _, t in trees)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     # Waiting and Ready for review stand out with a coloured badge while they hold chats.

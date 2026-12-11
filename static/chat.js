@@ -1,5 +1,5 @@
 // A chat's page: keep the turns you opened or closed, and reload when the chat changes (checked every 2 s).
-(()=>{const KEY='turns:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{}');
+(()=>{const KEY='turns:'+location.search;const saved=stored(sessionStorage,KEY,{});
 for(const d of document.querySelectorAll('details.turn')){if(d.dataset.key in saved)d.open=saved[d.dataset.key];
 d.addEventListener('toggle',()=>{saved[d.dataset.key]=d.open;sessionStorage.setItem(KEY,JSON.stringify(saved));});}
 const shown=document.querySelector('.bar[data-version]').dataset.version;

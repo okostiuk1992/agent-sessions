@@ -5,7 +5,7 @@ async function poll(){if(!on())return;
 try{const last=localStorage.getItem('notify-last');
 const r=await(await fetch('/notices'+(last?'?after='+last:''),{cache:'no-store'})).json();
 if(!last||+r.latest<+last){localStorage.setItem('notify-last',r.latest);return;}  // first time: count from now
-const kinds=JSON.parse(localStorage.getItem('notify-kinds')||'null');
+const kinds=stored(localStorage,'notify-kinds',null);
 for(const n of r.notices){if(+n.id<=+localStorage.getItem('notify-last'))continue;  // another tab showed it
 localStorage.setItem('notify-last',n.id);
 if(kinds&&n.kind&&!kinds.includes(n.kind))continue;

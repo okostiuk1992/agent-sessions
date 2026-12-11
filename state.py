@@ -544,7 +544,7 @@ def mac_alert(title, message, kind=None):
         return False
     sound = "" if config.get("sound") is False else ' sound name "Glass"'
     script = f"display notification {json.dumps(message)} with title {json.dumps(title)}{sound}"
-    subprocess.run(["osascript", "-e", script], check=False)
+    subprocess.run(["osascript", "-e", script], check=False)  # best effort: a notification macOS refuses is not worth stopping for
     return True
 
 
@@ -604,7 +604,7 @@ def _post_phone(config, title, message):
     def post():
         try:
             urllib.request.urlopen(request, timeout=10).close()
-        except OSError as error:
+        except OSError as error:  # best effort: the network may be down; server.log keeps the reason
             print("phone notification:", error, flush=True)
 
     thread = threading.Thread(target=post, daemon=True)
@@ -882,16 +882,20 @@ def chats_today(sessions):
 
 def list_worktrees(projects, sessions):
     """(project, worktree) for each extra worktree of the projects' repositories,
-    marked "busy" when a chat works in it and "safe" to remove when idle, clean and pushed."""
+    with one status: "gone" (its folder was deleted: git worktree prune),
+    "safe" to remove (no chat works in it, nothing uncommitted or unpushed),
+    or "kept", with the reasons."""
     busy = {repo_state(s["cwd"])["root"] for s in sessions if s["cwd"] and (s["status"] == "waiting" or s["turn_open"]) and repo_state(s["cwd"])}
     found = []
     for name in projects:
         main = os.path.expanduser(name)
         if name.startswith("~") or name.startswith("/"):
             for tree in worktrees(main):
-                tree = {**tree, "main": main, "busy": tree["path"] in busy}
-                tree["safe"] = not (tree["missing"] or tree["busy"] or tree["dirty"] or tree["unpushed"])
-                found.append((name, tree))
+                reasons = [r for r in ("chat working in it" if tree["path"] in busy else "",
+                                       f"{tree['dirty']} uncommitted" if tree["dirty"] else "",
+                                       f"{tree['unpushed']} not pushed" if tree["unpushed"] else "") if r]
+                status = "gone" if tree["missing"] else "kept" if reasons else "safe"
+                found.append((name, {**tree, "main": main, "status": status, "reasons": reasons}))
     return found
 
 
