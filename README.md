@@ -26,6 +26,10 @@ Each row shows your latest prompt (the first one under it), the project, tokens 
 
 The page also warns when two chats edited the same files, when two active chats share one working folder, and when it cannot read a harness's data.
 
+## Start at login and the menu bar
+
+In **Settings → Startup**: start the page when you log in (macOS restarts it after a crash), and show an icon in the menu bar with how many chats wait for you and the chats to look at. The icon is a small native app built on this Mac the first time (it needs the Xcode Command Line Tools).
+
 ## Notifications
 
 macOS notifications when a chat starts waiting, stalls, is ready for review or overlaps another, when a PR's checks fail or a reviewer asks for changes, and when a data source breaks.

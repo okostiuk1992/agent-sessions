@@ -350,6 +350,35 @@ class Health(unittest.TestCase):
         self.assertIsNone(common._read_json(os.path.join(TMP.name, "absent.json")))  # absent: defaults, no problem
 
 
+class Startup(unittest.TestCase):
+    def setUp(self):
+        old = state.HOME
+        state.HOME = tempfile.mkdtemp()
+        self.addCleanup(setattr, state, "HOME", old)
+
+    def test_login_start_writes_and_removes_its_launch_agent(self):
+        import plistlib
+        self.assertEqual(state.read_startup(), {"login": False, "tray": False})
+        self.assertEqual(state.save_startup_settings({"login_start": ["1"]}), "")
+        with open(state._launch_agent(state.SERVER_LABEL), "rb") as f:
+            agent = plistlib.load(f)
+        self.assertEqual(agent["ProgramArguments"][1], os.path.join(state.HERE, "sessions.py"))
+        self.assertEqual((agent["RunAtLoad"], agent["KeepAlive"]), (True, {"SuccessfulExit": False}))
+        self.assertEqual(state.read_startup()["login"], True)
+        state.save_startup_settings({})
+        self.assertEqual(state.read_startup(), {"login": False, "tray": False})
+
+    def test_summary_for_the_menu_bar(self):
+        saved = state._snapshot
+        self.addCleanup(setattr, state, "_snapshot", saved)
+        base = {"tool": "codex", "title": "", "cwd": "", "archived": False, "detail": "", "prompt": "p"}
+        state._snapshot = [{**base, "id": "a", "status": "review", "ts": 2}, {**base, "id": "b", "status": "waiting", "ts": 1, "detail": "Asks you to confirm"},
+                           {**base, "id": "c", "status": "idle", "ts": 3}, {**base, "id": "d", "status": "waiting", "ts": 4, "archived": True}]
+        summary = state.summarize_status()
+        self.assertEqual((summary["counts"]["waiting"], summary["counts"]["review"]), (1, 1))
+        self.assertEqual([c["url"] for c in summary["chats"]], ["/s?tool=codex&id=b", "/s?tool=codex&id=a"])
+
+
 class UnclaimedWork(unittest.TestCase):
     def test_change_goes_to_the_chat_active_after_it(self):
         now = time.time()

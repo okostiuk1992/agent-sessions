@@ -13,7 +13,7 @@ from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
 import state
 from state import (PHONE_KINDS, archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
-                   project_of, projects_of_chat, rank_projects, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, send_phone, set_hidden, snapshot, transcript_version, version)
+                   project_of, projects_of_chat, rank_projects, read_startup, summarize_status, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, save_startup_settings, send_phone, set_hidden, snapshot, transcript_version, version)
 
 
 # --- Pages ----------------------------------------------------------------
@@ -319,7 +319,7 @@ SETTINGS_NOTES = {"saved": ("ok", "Saved."), "mac_tested": ("ok", "Saved, and a 
 
 def settings_page(qs):
     """Settings: where each kind of alert goes (this Mac, this browser, your phone), and each channel's own options."""
-    mac, phone = read_mac_settings(), read_phone_settings()
+    mac, phone, startup = read_mac_settings(), read_phone_settings(), read_startup()
     listed = lambda config: config["kinds"] if isinstance(config.get("kinds"), list) else list(PHONE_KINDS)
     mac_kinds, phone_kinds = listed(mac), listed(phone)
     quiet = phone.get("quiet") if isinstance(phone.get("quiet"), list) and len(phone["quiet"]) == 2 else None
@@ -352,6 +352,11 @@ def settings_page(qs):
 <label class=line><input type=checkbox switch name=mac_on value=1{on(mac.get("off") is not True)}> Show notifications</label>
 <label class=line><input type=checkbox switch name=mac_sound value=1{on(mac.get("sound") is not False)}> Play a sound</label>
 <div class=actions><button formaction=/settings/test/mac class=alt>Save and show a test</button></div></section>
+<section class=card><h2>Startup</h2>
+<label class=line><input type=checkbox switch name=login_start value=1{on(startup["login"])}> Start this page when you log in</label>
+<p class='muted small'>macOS starts it at login and restarts it after a crash; sessions-stop still stops it.</p>
+<label class=line><input type=checkbox switch name=menu_bar value=1{on(startup["tray"])}> Show an icon in the menu bar</label>
+<p class='muted small'>How many chats wait for you, and the ones to look at. The first time, building it takes a minute.</p></section>
 <section class=card><h2>This browser</h2>
 <p class=muted>Shows alerts while a tab of this page is open; a click opens the chat or pull request.</p>
 <p id=bn-state class=state>Off in this browser.</p>
@@ -604,6 +609,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
         if url.path == "/settings":
             return self._send(200, settings_page(qs))
+        if url.path == "/summary":  # for the menu bar icon
+            return self._send(200, json.dumps(summarize_status()), "application/json", [("Cache-Control", "no-store")])
         if url.path == "/notices":  # for browser notifications: what came after the id the page saw last
             after = int(qs["after"]) if qs.get("after", "").isdigit() else None
             return self._send(200, json.dumps(recent(after)), "application/json", [("Cache-Control", "no-store")])
@@ -636,7 +643,7 @@ class Handler(BaseHTTPRequestHandler):
         fields = parse_qs(self.rfile.read(min(length, 8192)).decode())
         if self.path in ("/settings", "/settings/test/mac", "/settings/test/phone"):  # one form: this Mac and the phone
             save_mac_settings(fields)
-            error = save_phone_settings(fields)
+            error = save_phone_settings(fields) or save_startup_settings(fields)
             if error:
                 note = f"error={quote(error)}"
             elif self.path.endswith("/mac"):

@@ -6,6 +6,7 @@ Run: python3 sessions.py   then open http://127.0.0.1:7340
 """
 import glob
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -42,6 +43,8 @@ def reload_on_change():
 
 
 if __name__ == "__main__":
+    # A stop (sessions-stop, or logging out) exits with status 0, so the login LaunchAgent restarts the page only after a crash.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     threading.Thread(target=watch_for_waiting, daemon=True).start()
     threading.Thread(target=watch_prs, daemon=True).start()
     threading.Thread(target=reload_on_change, daemon=True).start()

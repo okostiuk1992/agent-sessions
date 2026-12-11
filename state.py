@@ -5,9 +5,11 @@ import hashlib
 import json
 import re
 import os
+import plistlib
 import shlex
 import sqlite3
 import subprocess
+import sys
 import time
 import threading
 import urllib.request
@@ -928,3 +930,81 @@ def read_mac_settings():
 
 def read_phone_settings():
     return _read_json(PHONE_FILE) or {}
+
+
+# --- Startup: the page at login, and the menu bar icon ------------------------
+HERE = os.path.dirname(os.path.abspath(__file__))
+SERVER_LABEL, TRAY_LABEL = "local.agent-sessions.server", "local.agent-sessions.tray"
+TRAY_SOURCE, TRAY_APP = os.path.join(HERE, "tray", "AgentSessionsTray.swift"), os.path.join(HERE, "tray", "AgentSessions")
+
+
+def _launch_agent(label):
+    return os.path.join(HOME, "Library", "LaunchAgents", f"{label}.plist")
+
+
+def read_startup():
+    """Whether the page starts at login and the menu bar icon shows: their LaunchAgents exist."""
+    return {"login": os.path.exists(_launch_agent(SERVER_LABEL)), "tray": os.path.exists(_launch_agent(TRAY_LABEL))}
+
+
+def _write_launch_agent(label, settings):
+    os.makedirs(os.path.dirname(_launch_agent(label)), exist_ok=True)
+    with open(_launch_agent(label), "wb") as f:
+        plistlib.dump({"Label": label, "RunAtLoad": True, **settings}, f)
+
+
+def set_login_start(on):
+    """Start the page when you log in, through a LaunchAgent, or stop doing
+    so. macOS restarts it if it crashes, not when sessions-stop ends it (exit
+    status 0). It takes effect at the next login: the page running now keeps running."""
+    if not on:
+        if os.path.exists(_launch_agent(SERVER_LABEL)):
+            os.remove(_launch_agent(SERVER_LABEL))
+        return ""
+    log = os.path.join(HERE, "server.log")
+    _write_launch_agent(SERVER_LABEL, {"ProgramArguments": [sys.executable, os.path.join(HERE, "sessions.py")], "WorkingDirectory": HERE,
+                                       "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 10, "StandardOutPath": log,
+                                       "StandardErrorPath": log, "EnvironmentVariables": {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}})
+    return ""
+
+
+def set_menu_bar_icon(on):
+    """Show the menu bar icon now and at each login, building it first when
+    its source changed; or quit it and stop starting it. Returns what went wrong, or ""."""
+    domain = f"gui/{os.getuid()}"
+    # Best effort: an icon that is not running has nothing to stop.
+    subprocess.run(["launchctl", "bootout", f"{domain}/{TRAY_LABEL}"], capture_output=True)
+    if not on:
+        if os.path.exists(_launch_agent(TRAY_LABEL)):
+            os.remove(_launch_agent(TRAY_LABEL))
+        return ""
+    if not os.path.exists(TRAY_APP) or os.path.getmtime(TRAY_APP) < os.path.getmtime(TRAY_SOURCE):
+        build = subprocess.run(["swiftc", "-O", TRAY_SOURCE, "-o", TRAY_APP], capture_output=True, text=True, timeout=600)
+        if build.returncode:
+            return f"Could not build the menu bar icon: {(build.stderr.strip().splitlines() or ['swiftc failed'])[-1]}"
+    _write_launch_agent(TRAY_LABEL, {"ProgramArguments": [TRAY_APP], "ProcessType": "Interactive"})
+    started = subprocess.run(["launchctl", "bootstrap", domain, _launch_agent(TRAY_LABEL)], capture_output=True, text=True)
+    return "" if started.returncode == 0 else f"Saved for the next login, but it did not start now: {started.stderr.strip()}"
+
+
+def summarize_status():
+    """For the menu bar icon: chats by status, the ones to look at (waiting,
+    stalled, ready for review; at most 15), and lasting read problems."""
+    chats = [s for s in snapshot() if not s["archived"]]
+    order = ("waiting", "stalled", "review")
+    look = sorted((s for s in chats if s["status"] in order), key=lambda s: (order.index(s["status"]), s["ts"]))
+    return {"counts": {status: sum(s["status"] == status for s in chats) for status in STATUSES},
+            "chats": [{"status": s["status"], "detail": s["detail"], "prompt": s["prompt"] or s["title"] or "(no prompt)",
+                       "project": os.path.basename(project_of(s)), "url": f"/s?tool={s['tool']}&id={quote(s['id'])}"} for s in look[:15]],
+            "problems": [f"Cannot read {source}" for source in health_problems()]}
+
+
+def save_startup_settings(form):
+    """Apply the Settings form's Startup switches, changing only what changed. Returns what went wrong, or ""."""
+    now = read_startup()
+    errors = []
+    if bool(form.get("login_start")) != now["login"]:
+        errors.append(set_login_start(bool(form.get("login_start"))))
+    if bool(form.get("menu_bar")) != now["tray"]:
+        errors.append(set_menu_bar_icon(bool(form.get("menu_bar"))))
+    return " ".join(e for e in errors if e)
