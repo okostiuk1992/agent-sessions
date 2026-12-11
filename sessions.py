@@ -74,6 +74,8 @@ def _is_prompt(text):
 def _title(text):
     """First meaningful line of a prompt: inside a Machinist request entry if
     there is one, skipping image placeholders."""
+    # Codex puts attached files first; your words follow a "## My request" heading.
+    text = re.split(r"^## My request[^\n]*:\s*$", text, maxsplit=1, flags=re.M)[-1]
     if '<entry kind="request"' in text:
         text = text.split('<entry kind="request"', 1)[1].split(">", 1)[-1].split("</entry>", 1)[0]
     for line in text.splitlines():
@@ -164,7 +166,9 @@ def parse_claude(path):
                 s["done"].add(block.get("tool_use_id"))
                 s["turn_open"] = True  # the agent goes on with the result
         if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
-            s["messages"].append(("user", _text(m["content"]), d.get("timestamp", "")))
+            # Text the app adds as if you wrote it (hook feedback, skills, other sessions' messages, summaries) is a note.
+            role = "note" if d.get("isMeta") or d.get("isCompactSummary") else "user"
+            s["messages"].append((role, _text(m["content"]), d.get("timestamp", "")))
             s["ask"] = ""  # you answered
             s["turn_open"] = True
         elif d.get("type") == "assistant":
@@ -1207,7 +1211,7 @@ def session_page(s, open_turns=3):
         role, text, stamp = turn[0]
         summary = _title(text) if role == "user" else "(the agent, before your first message)"
         replies = sum(r == "assistant" for r, _, _ in turn)
-        msgs = "".join(f"<div class='msg {r}'><div class=role>{'You' if r == 'user' else 'Agent'} · {_local_time(ts)}</div>"
+        msgs = "".join(f"<div class='msg {r}'><div class=role>{ {'user': 'You', 'note': 'Note'}.get(r, 'Agent')} · {_local_time(ts)}</div>"
                        f"<div class=md>{markdown(t)}</div></div>" for r, t, ts in turn)
         blocks.append(f"<details class=turn{' open' if n < open_turns else ''}><summary><span class=when>{_local_time(stamp)}</span>"
                       f"<span class=prompt>{html.escape(summary)}</span><span class=muted>{replies} repl{'ies' if replies != 1 else 'y'}</span></summary>{msgs}</details>")

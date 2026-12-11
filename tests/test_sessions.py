@@ -75,6 +75,14 @@ class ClaudeTranscript(unittest.TestCase):
         ]))
         self.assertEqual(m.waiting_reason(s, time.time()), "Asked you a question")
 
+    def test_app_added_text_is_a_note_not_your_prompt(self):
+        hook = {**claude("user", "Stop hook feedback:\nrun tests"), "isMeta": True}
+        s = m.parse_claude(transcript([claude("user", "Fix it"), hook]))
+        self.assertEqual([r for r, _, _ in s["messages"]], ["user", "note"])
+
+    def test_codex_request_after_attached_files(self):
+        self.assertEqual(m._title("# Files mentioned by the user:\n## a.png: /x\n## My request:\nFix the header"), "Fix the header")
+
     def test_sub_agent_call_is_not_pending(self):
         s = m.parse_claude(transcript([claude("user", "Go"), claude("assistant", [tool_use("Agent")], "tool_use")]))
         self.assertEqual(s["pending"], [])
