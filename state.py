@@ -46,14 +46,16 @@ def set_hidden(key, hide):
     _save_hidden(keys)
 
 
-def prune_hidden(keys, present):
-    """Forget chats archived more than a day ago that no longer show up:
-    they have left the page anyway. Returns the keys kept."""
-    cutoff = time.time() - RECENT
-    kept = {k: at for k, at in keys.items() if at > cutoff or k in present}
-    if kept != keys:
-        _save_hidden(kept)
-    return kept
+def prune_marks(sessions, now):
+    """Forget archive and Reviewed marks older than a day whose chats no
+    longer show up: they have left the page anyway. The watcher runs this
+    after each scan, so building the snapshot never writes files."""
+    present = {f"{s['tool']}:{s['id']}" for s in sessions}
+    for read, save in ((hidden, _save_hidden), (reviewed, _save_reviewed)):
+        marks = read()
+        kept = {k: at for k, at in marks.items() if k in present or now - at <= RECENT}
+        if kept != marks:
+            save(kept)
 
 
 REVIEWED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reviewed.json")
@@ -77,15 +79,10 @@ def mark_reviewed(s):
 
 
 def apply_reviewed(sessions, now):
-    """Clear Ready for review on chats with nothing new since you marked them.
-    Marks for chats that left the page more than a day ago are forgotten."""
+    """Clear Ready for review on chats with nothing new since you marked them."""
     marks = reviewed()
-    present = {f"{s['tool']}:{s['id']}" for s in sessions}
-    kept = {k: at for k, at in marks.items() if k in present or now - at <= RECENT}
-    if kept != marks:
-        _save_reviewed(kept)
     for s in sessions:
-        if s["status"] == "review" and kept.get(f"{s['tool']}:{s['id']}", -1) >= s["ts"]:
+        if s["status"] == "review" and marks.get(f"{s['tool']}:{s['id']}", -1) >= s["ts"]:
             s["status"], s["detail"] = "idle", ""
 
 
@@ -122,7 +119,7 @@ def all_sessions():
     runs = [s for s in sessions if s["review_run"] and not s["parent"]]
     sessions = [s for s in sessions if not s["parent"] and not s["review_run"]]
     records = desktop_records()
-    archived = prune_hidden(hidden(), {f"{s['tool']}:{s['id']}" for s in sessions})
+    archived = hidden()
     for s in sessions:
         s["archived"] = f"{s['tool']}:{s['id']}" in archived
     sessions = [s for s in sessions if s["messages"] and now - s["ts"] <= RECENT and "/.machinist/runner/" not in s["cwd"]
@@ -672,7 +669,9 @@ def watch_for_waiting(interval=5):
     seen, had_prs = None, False
     while True:
         try:
-            sessions = [s for s in snapshot(refresh=True) if not s["archived"]]
+            everything = snapshot(refresh=True)
+            prune_marks(everything, time.time())
+            sessions = [s for s in everything if not s["archived"]]
             prs = _open_prs
             now = notices(sessions, prs)
             if seen is not None:

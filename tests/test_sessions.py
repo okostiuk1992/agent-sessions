@@ -456,13 +456,14 @@ class Archive(unittest.TestCase):
         with open(state.HIDDEN_FILE, "w") as f:
             json.dump(["claude:a"], f)
         self.assertEqual(state.hidden(), {"claude:a": 0})
-        self.assertEqual(state.prune_hidden(state.hidden(), {"claude:a"}), {"claude:a": 0})  # still on the page: kept
+        state.prune_marks([{"tool": "claude", "id": "a"}], time.time())
+        self.assertEqual(state.hidden(), {"claude:a": 0})  # still on the page: kept
 
     def test_prune_drops_only_old_and_gone(self):
         day = time.time() - state.RECENT - 60
         keys = {"claude:old-gone": day, "claude:old-here": day, "claude:new": time.time()}
-        kept = state.prune_hidden(keys, {"claude:old-here"})
-        self.assertEqual(sorted(kept), ["claude:new", "claude:old-here"])
+        state._save_hidden(keys)
+        state.prune_marks([{"tool": "claude", "id": "old-here"}], time.time())
         self.assertEqual(sorted(state.hidden()), ["claude:new", "claude:old-here"])
 
 
@@ -484,7 +485,7 @@ class Reviewed(unittest.TestCase):
 
     def test_marks_of_chats_gone_for_a_day_are_forgotten(self):
         state._save_reviewed({"claude:old": time.time() - state.RECENT - 60, "claude:here": 0})
-        state.apply_reviewed([{"tool": "claude", "id": "here", "ts": 1, "status": "idle", "detail": ""}], time.time())
+        state.prune_marks([{"tool": "claude", "id": "here"}], time.time())
         self.assertEqual(list(state.reviewed()), ["claude:here"])
 
 
