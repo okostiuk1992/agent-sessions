@@ -71,7 +71,9 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in self.refresh() }
         // Mac notifications: shown by this app once you allow it, so a click opens the chat.
         UNUserNotificationCenter.current().delegate = self
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
+            NSLog("Notifications allowed: %@ %@", granted ? "yes" : "no", error.map { "\($0)" } ?? "")  // in tray.log
+        }
         Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in self.pollNotices() }
     }
 

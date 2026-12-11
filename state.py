@@ -1009,7 +1009,8 @@ def set_menu_bar_icon(on):
         error = build_menu_bar_app()
         if error:
             return error
-    _write_launch_agent(TRAY_LABEL, {"ProgramArguments": [TRAY_APP], "ProcessType": "Interactive"})
+    _write_launch_agent(TRAY_LABEL, {"ProgramArguments": [TRAY_APP], "ProcessType": "Interactive",
+                                     "StandardErrorPath": os.path.join(HERE, "tray.log")})
     started = subprocess.run(["launchctl", "bootstrap", domain, _launch_agent(TRAY_LABEL)], capture_output=True, text=True)
     return "" if started.returncode == 0 else f"Saved for the next login, but it did not start now: {started.stderr.strip()}"
 
