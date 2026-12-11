@@ -841,6 +841,8 @@ with open(os.path.join(STATIC, "style.css")) as _f:
     CSS = _f.read()
 with open(os.path.join(STATIC, "page.js")) as _f:
     JS = _f.read()
+with open(os.path.join(STATIC, "chat.js")) as _f:
+    CHAT_JS = f"<script>{_f.read()}</script>"
 with open(os.path.join(STATIC, "collapse.js")) as _f:
     COLLAPSE = "<button id=collapse type=button class=alt></button>", f"<script>{_f.read()}</script>"  # button, script
 
@@ -1219,13 +1221,13 @@ def session_page(s, open_turns=3):
         replies = sum(r == "assistant" for r, _, _ in turn)
         msgs = "".join(f"<div class='msg {r}'><div class=role>{ {'user': 'You', 'note': 'Note'}.get(r, 'Agent')} · {_local_time(ts)}</div>"
                        f"<div class=md>{markdown(t)}</div></div>" for r, t, ts in turn)
-        blocks.append(f"<details class=turn{' open' if n < open_turns else ''}><summary><span class=when>{_local_time(stamp)}</span>"
+        blocks.append(f"<details class=turn data-key={len(turns) - n}{' open' if n < open_turns else ''}><summary><span class=when>{_local_time(stamp)}</span>"
                       f"<span class=prompt>{html.escape(summary)}</span><span class=muted>{replies} repl{'ies' if replies != 1 else 'y'}</span></summary>{msgs}</details>")
     note = "<p class=muted>Antigravity keeps full transcripts in a binary format; this shows its summary. Open it to see everything.</p>" if s["tool"] == "agy" else ""
     body = f"""<p><a href=/>← All sessions</a></p><h1>{html.escape(s['title'] or '(no prompt)')}</h1>
 <p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 <div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>{note}
-<div class=bar><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{COLLAPSE[1]}"""
+<div class=bar data-version='{chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{CHAT_JS}{COLLAPSE[1]}"""
     return page(s["title"] or "Session", body)
 
 
@@ -1249,8 +1251,10 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
             return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
-        if url.path == "/version":
-            return self._send(200, version(), "text/plain", [("Cache-Control", "no-store")])
+        if url.path == "/version":  # with tool and id: one chat's page
+            s = find(qs.get("tool"), qs.get("id")) if "id" in qs else None
+            digest = chat_version(s) if s else "gone" if "id" in qs else version()
+            return self._send(200, digest, "text/plain", [("Cache-Control", "no-store")])
         if url.path == "/s":
             s = find(qs.get("tool"), qs.get("id"))
             return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))
@@ -1360,6 +1364,11 @@ def watch_prs(interval=30):
         except Exception as error:
             print("prs:", error)
         time.sleep(interval)
+
+
+def chat_version(s):
+    """A digest of what a chat's page shows."""
+    return hashlib.sha1(json.dumps([s["messages"], s["waiting"], s["active"], s["question"], s["archived"]], default=str).encode()).hexdigest()[:16]
 
 
 def version():

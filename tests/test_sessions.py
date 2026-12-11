@@ -150,10 +150,14 @@ class Markdown(unittest.TestCase):
 
     def test_page_shows_newest_turn_first(self):
         s = {"tool": "claude", "id": "x", "title": "t", "models": [], "cwd": "", "archived": False,
+             "waiting": "", "active": False, "question": "",
              "messages": [("user", "alpha", ""), ("assistant", "one", ""), ("user", "bravo", ""), ("assistant", "two", "")]}
         page = m.session_page(s)
         self.assertLess(page.index("bravo"), page.index("alpha"))
         self.assertLess(page.index("bravo"), page.index("two"))
+        self.assertIn(f"data-version='{m.chat_version(s)}'", page)
+        s["messages"].append(("assistant", "three", ""))
+        self.assertNotEqual(m.chat_version(s), m.chat_version({**s, "messages": s["messages"][:-1]}))
 
 
 class Projects(unittest.TestCase):
