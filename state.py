@@ -7,6 +7,7 @@ import re
 import os
 import plistlib
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -936,6 +937,7 @@ def read_phone_settings():
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_LABEL, TRAY_LABEL = "local.agent-sessions.server", "local.agent-sessions.tray"
 TRAY_SOURCE = os.path.join(HERE, "tray", "AgentSessionsTray.swift")
+TRAY_ICON = os.path.join(HERE, "tray", "AppIcon.icns")  # drawn by tray/make_icon.swift
 TRAY_BUNDLE = "/Applications/Agent Sessions.app"  # an app, so it shows in Applications and in System Settings → Menu Bar
 TRAY_APP = os.path.join(TRAY_BUNDLE, "Contents", "MacOS", "AgentSessions")
 
@@ -980,7 +982,7 @@ def set_menu_bar_icon(on):
         if os.path.exists(_launch_agent(TRAY_LABEL)):
             os.remove(_launch_agent(TRAY_LABEL))
         return ""
-    if not os.path.exists(TRAY_APP) or os.path.getmtime(TRAY_APP) < os.path.getmtime(TRAY_SOURCE):
+    if not os.path.exists(TRAY_APP) or os.path.getmtime(TRAY_APP) < max(os.path.getmtime(TRAY_SOURCE), os.path.getmtime(TRAY_ICON)):
         error = build_menu_bar_app()
         if error:
             return error
@@ -991,13 +993,15 @@ def set_menu_bar_icon(on):
 
 def build_menu_bar_app():
     """Build Agent Sessions.app in /Applications from tray/AgentSessionsTray.swift:
-    an Info.plist that keeps it out of the Dock (LSUIElement), the compiled
-    program, and an ad-hoc signature. Returns what went wrong, or ""."""
+    an Info.plist that keeps it out of the Dock (LSUIElement), its icon, the
+    compiled program, and an ad-hoc signature. Returns what went wrong, or ""."""
     os.makedirs(os.path.dirname(TRAY_APP), exist_ok=True)
+    os.makedirs(os.path.join(TRAY_BUNDLE, "Contents", "Resources"), exist_ok=True)
+    shutil.copyfile(TRAY_ICON, os.path.join(TRAY_BUNDLE, "Contents", "Resources", "AppIcon.icns"))
     with open(os.path.join(TRAY_BUNDLE, "Contents", "Info.plist"), "wb") as f:
         plistlib.dump({"CFBundleIdentifier": TRAY_LABEL, "CFBundleName": "Agent Sessions", "CFBundleDisplayName": "Agent Sessions",
                        "CFBundleExecutable": "AgentSessions", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0",
-                       "CFBundleVersion": "1", "LSUIElement": True, "LSMinimumSystemVersion": "13.0"}, f)
+                       "CFBundleVersion": "1", "CFBundleIconFile": "AppIcon", "LSUIElement": True, "LSMinimumSystemVersion": "13.0"}, f)
     for step in (["swiftc", "-O", TRAY_SOURCE, "-o", TRAY_APP], ["codesign", "--force", "--sign", "-", TRAY_BUNDLE]):
         done = subprocess.run(step, capture_output=True, text=True, timeout=600)
         if done.returncode:
