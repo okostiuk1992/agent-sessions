@@ -200,3 +200,31 @@ def commits_today(folder):
             commits.append({"hash": short, "at": int(at), "subject": subject, "pushed": short not in local})
     _commits[folder] = (time.time(), day, commits)
     return commits
+
+
+_worktrees = {}  # main repository folder -> (fetched_at, worktrees)
+
+
+def worktrees(main):
+    """The extra git worktrees of the repository at main (main's own folder
+    left out): [{path, branch, missing, dirty, unpushed, at}]. dirty and
+    unpushed count uncommitted files and commits on no remote branch; at is
+    the last commit's time. missing: the folder is gone (git worktree prune)."""
+    hit = _worktrees.get(main)
+    if hit and time.time() - hit[0] < GIT_TTL:
+        return hit[1]
+    found = []
+    for block in (_git(main, "worktree", "list", "--porcelain") or "").split("\n\n"):
+        fields = dict((line.split(" ", 1) + [""])[:2] for line in block.splitlines() if line)
+        path = fields.get("worktree", "")
+        if not path or os.path.realpath(path) == os.path.realpath(main):
+            continue
+        entry = {"path": path, "branch": fields.get("branch", "").removeprefix("refs/heads/") or "(detached)",
+                 "missing": not os.path.isdir(path) or "prunable" in fields, "dirty": 0, "unpushed": 0, "at": 0}
+        if not entry["missing"]:
+            entry["dirty"] = len([e for e in (_git(path, "status", "--porcelain", "-z") or "").split("\0") if e])
+            entry["unpushed"] = len((_git(path, "log", "HEAD", "--not", "--remotes", "--format=%h") or "").split())
+            entry["at"] = int((_git(path, "log", "-1", "--format=%ct") or "0").strip() or 0)
+        found.append(entry)
+    _worktrees[main] = (time.time(), found)
+    return found

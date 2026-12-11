@@ -2,6 +2,7 @@
 import html
 import json
 import re
+import shlex
 import os
 import zlib
 from datetime import datetime
@@ -10,7 +11,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
-from repos import commits_today, github_repos, main_repo, repo_state
+from repos import commits_today, github_repos, main_repo, repo_state, worktrees
 import state
 from state import archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
 
@@ -255,8 +256,50 @@ LISTS = {
 }
 
 
-EMPTY_FILTERED = {"today": "activity today", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+EMPTY_FILTERED = {"today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
                   "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
+
+
+def _worktree_list(projects, sessions):
+    """(project, worktree) for each extra worktree of the projects' repositories,
+    marked "busy" when a chat works in it and "safe" to remove when idle, clean and pushed."""
+    busy = {repo_state(s["cwd"])["root"] for s in sessions if s["cwd"] and (s["active"] or s["waiting"] or s.get("turn_open")) and repo_state(s["cwd"])}
+    found = []
+    for name in projects:
+        main = os.path.expanduser(name)
+        if name.startswith("~") or name.startswith("/"):
+            for tree in worktrees(main):
+                tree = {**tree, "main": main, "busy": tree["path"] in busy}
+                tree["safe"] = not (tree["missing"] or tree["busy"] or tree["dirty"] or tree["unpushed"])
+                found.append((name, tree))
+    return found
+
+
+def _worktrees_html(trees):
+    """Each project's extra worktrees: what keeps one, or the command that removes it (never run here)."""
+    if not trees:
+        return "<p class=muted>None of these projects has an extra git worktree.</p>"
+    by_project = {}
+    for name, tree in trees:
+        by_project.setdefault(name, []).append(tree)
+    sections = []
+    for name, items in by_project.items():
+        rows = []
+        for t in sorted(items, key=lambda t: t["at"]):
+            if t["missing"]:
+                state_html, command = "<span class=stall>folder gone</span>", f"git -C {shlex.quote(t['main'])} worktree prune"
+            elif t["safe"]:
+                state_html, command = "<span class=review>safe to remove</span>", f"git -C {shlex.quote(t['main'])} worktree remove {shlex.quote(t['path'])}"
+            else:
+                why = [w for w in ("chat working in it" if t["busy"] else "", f"{t['dirty']} uncommitted" if t["dirty"] else "",
+                                    f"{t['unpushed']} not pushed" if t["unpushed"] else "") if w]
+                state_html, command = f"<span class=work>{', '.join(why)}</span>", ""
+            idle = f"last commit {datetime.fromtimestamp(t['at']):%b %-d, %H:%M}" if t["at"] else ""
+            rows.append(f"<div class=tree><div><b>{html.escape(t['branch'])}</b> <span class=muted>{html.escape(t['path'].replace(HOME, '~'))}</span></div>"
+                        f"<div class=muted>{state_html} {idle}</div>{f'<code>{html.escape(command)}</code>' if command else ''}</div>")
+        sections.append(_project_section("worktrees", name, len(items), "<div class=day>" + "".join(rows) + "</div>"))
+    return ("<p class=muted>Safe to remove: no chat working in it, nothing uncommitted, nothing unpushed. "
+            "The page only shows the command; its branch stays.</p>" + "".join(sections))
 
 
 def _today_html(chats, project):
@@ -324,7 +367,7 @@ def index_page(group, project=""):
     prs = prs if prs is None or not project else \
         [(pr, chats) for pr, chats in prs if pr["repo"].lower() in github_repos(project)
          or any(project in projects_of_chat(c) for c in chats)]
-    if group not in ("active", "prs", "today", "archived", *LISTS):
+    if group not in ("active", "prs", "today", "worktrees", "archived", *LISTS):
         group = "active"
     day = datetime.now().strftime("%Y-%m-%d")
     day_chats = [s for s in everything if datetime.fromtimestamp(s["ts"]).strftime("%Y-%m-%d") == day]
@@ -332,6 +375,9 @@ def index_page(group, project=""):
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     tabs.append(("today", "Today", len(day_chats)))
+    trees = _worktree_list(all_projects if not project else [project], sessions)
+    if trees or group == "worktrees":
+        tabs.append(("worktrees", "Worktrees", sum(t["safe"] for _, t in trees)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     # Waiting and Ready for review stand out with a coloured badge while they hold chats.
@@ -348,6 +394,8 @@ def index_page(group, project=""):
         groups = _group("Archived", archived, "archived", heading=False)
     elif group == "today":
         groups = _today_html(day_chats, project)
+    elif group == "worktrees":
+        groups = _worktrees_html(trees)
     else:
         label, pick, projects_of, empty = LISTS[group]
         groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"

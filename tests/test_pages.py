@@ -105,6 +105,19 @@ class Pages(unittest.TestCase):
         self.assertIn("#9 Merged &lt;fix&gt;", page)
         self.assertIn("2.5M tokens", page)
 
+    def test_worktrees_tab(self):
+        trees = [{"path": "/nowhere/app-wt/a", "branch": "done", "missing": False, "dirty": 0, "unpushed": 0, "at": NOW - 86400},
+                 {"path": "/nowhere/app-wt/b", "branch": "wip", "missing": False, "dirty": 2, "unpushed": 1, "at": NOW},
+                 {"path": "/nowhere/app-wt/c", "branch": "gone", "missing": True, "dirty": 0, "unpushed": 0, "at": 0}]
+        old = web.worktrees
+        web.worktrees = lambda main: trees if main == "/nowhere/app" else []
+        self.addCleanup(setattr, web, "worktrees", old)
+        page = self.tab("worktrees")
+        self.assertIn("Worktrees <span class=muted>1</span>", page)
+        self.assertIn("git -C /nowhere/app worktree remove /nowhere/app-wt/a", page)
+        self.assertIn("2 uncommitted, 1 not pushed", page)
+        self.assertIn("git -C /nowhere/app worktree prune", page)
+
     def test_tab_counts_leave_archived_out(self):
         page = self.tab("all")
         self.assertIn(">All <span class=muted>6</span>", page)

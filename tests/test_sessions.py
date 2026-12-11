@@ -171,7 +171,7 @@ class Projects(unittest.TestCase):
         self.assertEqual(repos.REMOTE_REPO.findall(remotes), ["a/b", "Org/Repo", "e/f"])
 
     def test_every_tab_says_what_a_project_filter_hid(self):
-        self.assertEqual(set(web.EMPTY_FILTERED), {"active", "prs", "today", "archived", *web.LISTS})
+        self.assertEqual(set(web.EMPTY_FILTERED), {"active", "prs", "today", "worktrees", "archived", *web.LISTS})
 
     def test_html_leads_with_the_name(self):
         out = web.project_html("~/code/<app>")
