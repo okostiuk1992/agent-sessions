@@ -85,8 +85,8 @@ def apply_reviewed(sessions, now):
     if kept != marks:
         _save_reviewed(kept)
     for s in sessions:
-        if s["review"] and kept.get(f"{s['tool']}:{s['id']}", -1) >= s["ts"]:
-            s["review"] = ""
+        if s["status"] == "review" and kept.get(f"{s['tool']}:{s['id']}", -1) >= s["ts"]:
+            s["status"], s["detail"] = "idle", ""
 
 
 def archive(s):
@@ -131,16 +131,10 @@ def all_sessions():
         s.setdefault("title", prompts[0] if prompts else "")
         # Lists show your latest prompt: what the chat is doing now. Antigravity's own title already says that.
         s["prompt"] = prompts[-1] if prompts and s["tool"] != "agy" else s["title"]
-        # Active: the agent is generating or a tool is running right now.
-        s["active"] = s["turn_open"] and now - s.get("mtime", s["ts"]) <= STALE
         s["work"] = unpushed_work(s)
         record = records.get(s["id"]) if s["tool"] == "claude" else None
-        s["waiting"] = waiting_reason(s, now, record)
+        s["status"], s["detail"] = chat_status(s, now, record)
         s["question"] = waiting_question(s)
-        # Stalled: the turn never ended, yet nothing was written for STALE seconds (the app quit or crashed).
-        s["stalled"] = s["turn_open"] and not s["active"] and not s["waiting"]
-        # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
-        s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     attach_agents(sessions, children, now)
     link_review_runs(sessions, runs, now)
     count_tokens_today(sessions)
@@ -155,10 +149,29 @@ def all_sessions():
         # Antigravity's edits cannot be read: an idle chat that changes were given to is ready to look at.
         if s["tool"] == "agy" and not s["turn_open"] and s["work"] and now - s["ts"] >= IDLE:
             files = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s["work"])
-            s["review"] = f"Idle with {files} changed file{'s' if files != 1 else ''} in its project"
+            if s["status"] == "idle":
+                s["status"], s["detail"] = "review", f"Idle with {files} changed file{'s' if files != 1 else ''} in its project"
     hold_for_side_sessions(sessions, records)
     apply_reviewed(sessions, now)
     return sorted(sessions, key=lambda s: s["ts"], reverse=True)
+
+
+STATUSES = ("waiting", "stalled", "active", "review", "idle")  # what a chat is doing; the first that applies wins
+
+
+def chat_status(s, now, record):
+    """(status, detail): waiting (detail: why), stalled (the turn never ended and
+    nothing was written for STALE seconds: the app quit or crashed), active (the
+    agent generates or a tool runs now), review (finished with work to look at;
+    detail: the note), or idle. The Claude desktop app says when work is ready;
+    for other chats it is judged from the chat itself."""
+    waiting = waiting_reason(s, now, record)
+    if waiting:
+        return "waiting", waiting
+    if s["turn_open"]:
+        return ("active", "") if now - s.get("mtime", s["ts"]) <= STALE else ("stalled", "")
+    review = review_note(record) if record else finished_with_edits(s, now)
+    return ("review", review) if review else ("idle", "")
 
 
 def desktop_waiting(record):
@@ -188,12 +201,12 @@ def review_note(record):
 def waiting_question(s):
     """What a waiting chat wants answered: the question tool's text or the
     step to approve, else the end of the agent's last message."""
-    if not s["waiting"] or s["question"]:
-        return s["question"] if s["waiting"] else ""
+    if s["status"] != "waiting" or s["question"]:
+        return s["question"] if s["status"] == "waiting" else ""
     if not s["messages"] or s["messages"][-1][0] != "assistant":
         return ""
     last = asks(s["messages"][-1][1])[1] or _last_paragraph(s["messages"][-1][1])
-    return "" if last == s["waiting"] else last
+    return "" if last == s["detail"] else last
 
 
 def attach_agents(sessions, children, now):
@@ -219,7 +232,7 @@ def mark_shared_folders(sessions):
     by_folder = {}
     for s in sessions:
         s["shared"] = []
-        if s["active"] and s["cwd"] and not s["archived"]:
+        if s["status"] in ("active", "waiting") and s["turn_open"] and s["cwd"] and not s["archived"]:
             state = repo_state(s["cwd"])
             by_folder.setdefault(state["root"] if state else s["cwd"], []).append(s)
     for chats in by_folder.values():
@@ -294,12 +307,12 @@ def hold_for_side_sessions(sessions, records):
         s["children"] = 0
     for s in sessions:
         parent = by_local.get((record(s).get("spawnedFrom") or {}).get("sessionId"))
-        if parent and s["active"]:
+        if parent and s["status"] == "active":
             parent["children"] += 1
     for s in sessions:
         # Nor is a chat whose own sub-agents still run.
-        if s["children"] or any(a["running"] for a in s.get("agents", [])):
-            s["review"] = ""
+        if s["status"] == "review" and (s["children"] or any(a["running"] for a in s["agents"])):
+            s["status"], s["detail"] = "idle", ""
 
 
 def finished_with_edits(s, now):
@@ -609,12 +622,13 @@ def notices(sessions, prs):
         name = s["prompt"] or os.path.basename(s["cwd"])
         where = os.path.basename(s["cwd"]) or HARNESSES[s["tool"]]
         # kind, the notice (empty: none), and what makes it new when it changes
-        for kind, reason, detail in (("wait", s["waiting"], s["waiting"]),
+        waiting, review = (s["detail"] if s["status"] == "waiting" else ""), (s["detail"] if s["status"] == "review" else "")
+        for kind, reason, detail in (("wait", waiting, waiting),
                                      ("overlap", "Same files as another chat" if s["overlap"] else "", tuple(sorted(s["overlap"]))),
                                      ("shared", "Same folder as another active chat" if s.get("shared") else "",
                                       tuple(sorted(c["key"] for c in s.get("shared", [])))),
-                                     ("stalled", "Stalled" if s["stalled"] else "", ""),
-                                     ("review", "Ready for review" if s["review"] else "", s["review"])):
+                                     ("stalled", "Stalled" if s["status"] == "stalled" else "", ""),
+                                     ("review", "Ready for review" if review else "", review)):
             if reason:
                 brief = {"wait": "Waiting for you"}.get(kind, reason)
                 found[(s["tool"], s["id"], kind, detail)] = (f"{HARNESSES[s['tool']]}: {reason}", name, f"{brief} · {where}")
@@ -674,8 +688,8 @@ def chat_version(s):
 
 def version():
     """A digest of what the page shows, so an open page reloads only when it changes."""
-    shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"][:16], s["active"], s["waiting"], s["question"],
-              s["review"], s["stalled"], s["children"], s["archived"], sorted(s["overlap"]), [c["key"] for c in s.get("shared", [])],
+    shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"][:16], s["status"], s["detail"], s["question"],
+              s["children"], s["archived"], sorted(s["overlap"]), [c["key"] for c in s.get("shared", [])],
               [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
@@ -726,7 +740,7 @@ def chats_today(sessions):
 def list_worktrees(projects, sessions):
     """(project, worktree) for each extra worktree of the projects' repositories,
     marked "busy" when a chat works in it and "safe" to remove when idle, clean and pushed."""
-    busy = {repo_state(s["cwd"])["root"] for s in sessions if s["cwd"] and (s["active"] or s["waiting"] or s.get("turn_open")) and repo_state(s["cwd"])}
+    busy = {repo_state(s["cwd"])["root"] for s in sessions if s["cwd"] and (s["status"] == "waiting" or s["turn_open"]) and repo_state(s["cwd"])}
     found = []
     for name in projects:
         main = os.path.expanduser(name)

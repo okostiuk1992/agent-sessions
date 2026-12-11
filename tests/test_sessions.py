@@ -162,7 +162,7 @@ class Markdown(unittest.TestCase):
 
     def test_page_shows_newest_turn_first(self):
         s = {"tool": "claude", "id": "x", "title": "t", "models": [], "cwd": "", "archived": False,
-             "waiting": "", "active": False, "question": "",
+             "status": "idle", "detail": "", "question": "",
              "messages": [("user", "alpha", ""), ("assistant", "oscar", ""), ("user", "bravo", ""), ("assistant", "tango", "")]}
         page = web.session_page(s)
         self.assertLess(page.index("bravo"), page.index("alpha"))
@@ -193,20 +193,21 @@ class Projects(unittest.TestCase):
 
 class SideSessions(unittest.TestCase):
     def test_parent_waits_for_working_child(self):
-        parent = {"tool": "claude", "id": "p", "active": False, "review": "Ready"}
-        child = {"tool": "claude", "id": "c", "active": True, "review": ""}
+        parent = {"tool": "claude", "id": "p", "status": "review", "detail": "Ready", "agents": []}
+        child = {"tool": "claude", "id": "c", "status": "active", "detail": "", "agents": []}
         records = {"p": {"sessionId": "local_p"}, "c": {"sessionId": "local_c", "spawnedFrom": {"sessionId": "local_p"}}}
         state.hold_for_side_sessions([parent, child], records)
-        self.assertEqual((parent["children"], parent["review"]), (1, ""))
-        parent["review"], child["active"] = "Ready", False
+        self.assertEqual((parent["children"], parent["status"]), (1, "idle"))
+        parent.update(status="review", detail="Ready")
+        child["status"] = "idle"
         state.hold_for_side_sessions([parent, child], records)
-        self.assertEqual((parent["children"], parent["review"]), (0, "Ready"))
+        self.assertEqual((parent["children"], parent["status"], parent["detail"]), (0, "review", "Ready"))
 
     def test_running_sub_agent_holds_review(self):
-        s = {"tool": "codex", "id": "x", "active": False, "review": "Finished: 2 files changed",
+        s = {"tool": "codex", "id": "x", "status": "review", "detail": "Finished: 2 files changed",
              "agents": [{"name": "Zeno", "task": "", "running": True, "at": 0}]}
         state.hold_for_side_sessions([s], {})
-        self.assertEqual(s["review"], "")
+        self.assertEqual(s["status"], "idle")
 
 
 class SubAgents(unittest.TestCase):
@@ -268,8 +269,9 @@ class SharedFolders(unittest.TestCase):
         old = state.repo_state
         state.repo_state = lambda cwd: {"root": "/r/wt" if "wt" in cwd else "/r"}
         self.addCleanup(setattr, state, "repo_state", old)
-        mk = lambda id, cwd, active=True: {"tool": "codex", "id": id, "prompt": id, "title": "", "cwd": cwd, "active": active, "archived": False}
-        a, b, worktree, idle = mk("a", "/r/src"), mk("b", "/r"), mk("w", "/r/wt"), mk("i", "/r", active=False)
+        mk = lambda id, cwd, status="active": {"tool": "codex", "id": id, "prompt": id, "title": "", "cwd": cwd, "status": status,
+                                                "turn_open": status == "active", "archived": False}
+        a, b, worktree, idle = mk("a", "/r/src"), mk("b", "/r"), mk("w", "/r/wt"), mk("i", "/r", status="idle")
         state.mark_shared_folders([a, b, worktree, idle])
         self.assertEqual([c["prompt"] for c in a["shared"]], ["b"])
         self.assertEqual((worktree["shared"], idle["shared"]), ([], []))
@@ -404,11 +406,11 @@ class Questions(unittest.TestCase):
         self.assertEqual(harness.parse_claude(transcript(lines + [claude("user", tool_result())]))["question"], "")
 
     def test_last_paragraph_when_no_question_tool(self):
-        s = {"waiting": "Asked you a question", "question": "",
+        s = {"status": "waiting", "detail": "Asked you a question", "question": "",
              "messages": [("assistant", "Found two bugs.\n\nFix both now, or only the first?", "")]}
         self.assertEqual(state.waiting_question(s), "Fix both now, or only the first?")
-        self.assertEqual(state.waiting_question({**s, "waiting": "Fix both now, or only the first?"}), "")  # same as the reason
-        self.assertEqual(state.waiting_question({**s, "waiting": ""}), "")
+        self.assertEqual(state.waiting_question({**s, "detail": "Fix both now, or only the first?"}), "")  # same as the reason
+        self.assertEqual(state.waiting_question({**s, "status": "idle", "detail": ""}), "")
 
 
 class Archive(unittest.TestCase):
@@ -439,17 +441,17 @@ class Reviewed(unittest.TestCase):
 
     def test_cleared_until_newer_activity(self):
         now = time.time()
-        s = {"tool": "claude", "id": "a", "ts": now - 60, "review": "Ready"}
+        s = {"tool": "claude", "id": "a", "ts": now - 60, "status": "review", "detail": "Ready"}
         state.mark_reviewed(s)
         state.apply_reviewed([s], now)
-        self.assertEqual(s["review"], "")
-        later = {**s, "ts": now, "review": "Ready again"}  # the agent did more
+        self.assertEqual(s["status"], "idle")
+        later = {**s, "ts": now, "status": "review", "detail": "Ready again"}  # the agent did more
         state.apply_reviewed([later], now)
-        self.assertEqual(later["review"], "Ready again")
+        self.assertEqual((later["status"], later["detail"]), ("review", "Ready again"))
 
     def test_marks_of_chats_gone_for_a_day_are_forgotten(self):
         state._save_reviewed({"claude:old": time.time() - state.RECENT - 60, "claude:here": 0})
-        state.apply_reviewed([{"tool": "claude", "id": "here", "ts": 1, "review": ""}], time.time())
+        state.apply_reviewed([{"tool": "claude", "id": "here", "ts": 1, "status": "idle", "detail": ""}], time.time())
         self.assertEqual(list(state.reviewed()), ["claude:here"])
 
 
@@ -463,8 +465,8 @@ class Notices(unittest.TestCase):
         self.assertEqual(state.notices([], None), {})
 
     def test_chat_notices(self):
-        s = {"tool": "codex", "id": "c1", "title": "First", "prompt": "T", "cwd": "/r/w", "waiting": "Asked you a question",
-             "overlap": {}, "stalled": False, "review": ""}
+        s = {"tool": "codex", "id": "c1", "title": "First", "prompt": "T", "cwd": "/r/w", "status": "waiting",
+             "detail": "Asked you a question", "overlap": {}}
         self.assertEqual(list(state.notices([s], []).values()), [("Codex: Asked you a question", "T", "Waiting for you · w")])
 
     def test_phone_gets_only_the_brief_line_unless_full(self):

@@ -58,7 +58,7 @@ def open_form(s):
             f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
             f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
             + (f"<button formaction=/reviewed class=alt title='Clear it from Ready for review until the agent does more"
-               f" (opening it does this too)'>Reviewed</button>" if s.get("review") else "")
+               f" (opening it does this too)'>Reviewed</button>" if s["status"] == "review" else "")
             + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
                f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>Archive</button>")
             + "</form>")
@@ -115,17 +115,17 @@ def _rows(sessions, in_project=False, group=""):
         when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
         search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
         first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
-        dot = "<span class=live title='Active now'></span>" if s["active"] else ""
+        dot = "<span class=live title='Active now'></span>" if s["status"] == "active" else ""
         # How long it has waited: the page's script counts from its last activity and keeps it current.
-        wait = f"<span class=wait>{html.escape(s['waiting'])}<span class=since data-t={int(s['ts'])}></span></span>" if s["waiting"] else ""
+        wait = f"<span class=wait>{html.escape(s['detail'])}<span class=since data-t={int(s['ts'])}></span></span>" if s["status"] == "waiting" else ""
         if s["children"]:
             wait += f"<span class=kids>{s['children']} side session{'s' if s['children'] != 1 else ''} working</span>"
-        if s["stalled"] and group != "stalled":
+        if s["status"] == "stalled" and group != "stalled":
             wait += "<span class=stall title='The turn never finished and nothing has been written for 10 minutes'>Stalled</span>"
-        if s["review"] and group != "review":
-            wait += f"<span class=review title='{html.escape(s['review'], quote=True)}'>Ready for review</span>"
+        if s["status"] == "review" and group != "review":
+            wait += f"<span class=review title='{html.escape(s['detail'], quote=True)}'>Ready for review</span>"
         question = (f"<div class=question title='{html.escape(s['question'], quote=True)}'>{html.escape(s['question'])}</div>"
-                    if s["waiting"] and s["question"] else "")
+                    if s["status"] == "waiting" and s["question"] else "")
         labels = "".join(_work_badge(w) for w in s["work"])
         if s["overlap"]:
             files = {f for o in s["overlap"].values() for f in o["files"]}
@@ -239,8 +239,8 @@ def by_project(s):
 # Tabs that list the chats one test picks: label, the test, project headings (or a flat list), text when empty.
 LISTS = {
     "all": ("All", lambda s: True, None, "No chats in the last 24 hours."),
-    "waiting": ("Waiting", lambda s: s["waiting"], by_project, "No chat is waiting for you."),
-    "review": ("Ready for review", lambda s: s["review"], by_project,
+    "waiting": ("Waiting", lambda s: s["status"] == "waiting", by_project, "No chat is waiting for you."),
+    "review": ("Ready for review", lambda s: s["status"] == "review", by_project,
                "No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at."),
     "work": ("Not pushed", lambda s: s["work"], work_projects,
              "No chat has uncommitted or unpushed work."),
@@ -395,7 +395,7 @@ def index_page(group, project=""):
     if group not in ("active", "prs", "today", "worktrees", "archived", *LISTS):
         group = "active"
     day_chats = chats_today(everything)
-    tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"] or s["stalled"]) for s in sessions))]
+    tabs = [("active", "Active", sum(s["status"] in ("waiting", "stalled", "active") for s in sessions))]
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     tabs.append(("today", "Today", len(day_chats)))
@@ -408,9 +408,9 @@ def index_page(group, project=""):
     count = lambda k, n: f"<span class='badge b-{k}'>{n}</span>" if k in ("waiting", "review") and n else f"<span class=muted>{n}</span>"
     nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} {count(k, n)}</a>" for k, label, n in tabs)
     if group == "active":
-        groups = (_group("Waiting for you", [s for s in sessions if s["waiting"]], "waiting")
-                  + _group("Stalled", [s for s in sessions if s["stalled"]], "stalled")
-                  + _group("Active", [s for s in sessions if s["active"] and not s["waiting"]], "active", projects_of=by_project, heading=False)
+        groups = (_group("Waiting for you", [s for s in sessions if s["status"] == "waiting"], "waiting")
+                  + _group("Stalled", [s for s in sessions if s["status"] == "stalled"], "stalled")
+                  + _group("Active", [s for s in sessions if s["status"] == "active"], "active", projects_of=by_project, heading=False)
                   or "<p class=muted>Nothing waiting or active. Every chat from the last 24 hours is under All.</p>")
     elif group == "prs":
         groups = _pr_table(prs)

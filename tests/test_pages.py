@@ -18,16 +18,16 @@ VOID = {"meta", "input", "br", "img", "hr", "link"}
 def chat(id, prompt, **extra):
     """A chat as the snapshot holds it, idle and with nothing to show unless extra says so."""
     return {"tool": "claude", "id": id, "prompt": prompt, "title": f"first {prompt}", "cwd": "/nowhere/app", "models": ["claude-test"],
-            "ts": NOW - 300, "updated": "2026-12-11T09:00:00+00:00", "active": False, "waiting": "", "question": "", "review": "",
-            "stalled": False, "children": 0, "archived": False, "work": [], "overlap": {}, "agents": [],
+            "ts": NOW - 300, "updated": "2026-12-11T09:00:00+00:00", "status": "idle", "detail": "", "question": "",
+            "turn_open": False, "children": 0, "archived": False, "work": [], "overlap": {}, "agents": [],
             "messages": [("user", prompt, "2026-12-11T09:00:00Z"), ("assistant", "**Done.**\n\n- one\n- two", "2026-12-11T09:01:00Z")], **extra}
 
 
 SAMPLE = [
-    chat("a", "busy one", active=True, tokens_today=[2_500_000, 2_000_000], agents=[{"name": "reviewer", "task": "check it", "running": True, "at": NOW, "id": "x", "log": "", "session": None}]),
-    chat("s", "shares one", active=True, shared=[{"key": "claude:a", "prompt": "busy one"}]),
-    chat("w", "asks one", waiting="Asked you a question", question="Which repo?\n  • api", ts=NOW - 3600),
-    chat("r", "ready one", review="Finished: 2 files changed"),
+    chat("a", "busy one", status="active", turn_open=True, tokens_today=[2_500_000, 2_000_000], agents=[{"name": "reviewer", "task": "check it", "running": True, "at": NOW, "id": "x", "log": "", "session": None}]),
+    chat("s", "shares one", status="active", turn_open=True, shared=[{"key": "claude:a", "prompt": "busy one"}]),
+    chat("w", "asks one", status="waiting", detail="Asked you a question", question="Which repo?\n  • api", ts=NOW - 3600),
+    chat("r", "ready one", status="review", detail="Finished: 2 files changed"),
     chat("u", "unpushed one", work=[{"root": "/nowhere/app", "branch": "main", "dirty": ["a.py"], "unpushed": []}]),
     chat("h", "hidden one", archived=True),
     chat("o", "other project one", cwd="/nowhere/web"),
@@ -166,7 +166,7 @@ class Pages(unittest.TestCase):
 
     def test_version_follows_what_pages_show(self):
         before = state.version()
-        next(c for c in state._snapshot if c["id"] == "w")["waiting"] = ""
+        next(c for c in state._snapshot if c["id"] == "w").update(status="idle", detail="")
         self.assertNotEqual(before, state.version())
 
 
