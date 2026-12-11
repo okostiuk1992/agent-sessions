@@ -1,4 +1,5 @@
 """Reading each harness's own files: Claude Code and Codex transcripts, Antigravity's summaries, the Claude desktop app's records."""
+import functools
 import glob
 import json
 import re
@@ -86,7 +87,16 @@ def _last_paragraph(text):
 # --- Claude Code: ~/.claude/projects/<project>/<session>.jsonl -------------
 def _new_session(tool, path, sid=""):
     return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
-            "prs": set(), "edited": {}, "asked": {}, "updated": _iso(os.path.getmtime(path))}
+            "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "updated": _iso(os.path.getmtime(path))}
+
+
+def _add_tokens(s, stamp, total, cached):
+    """Count tokens on the local day they were used: day -> [total, cached input]."""
+    at = _epoch(stamp)
+    if at and total:
+        day = s["tokens"].setdefault(datetime.fromtimestamp(at).strftime("%Y-%m-%d"), [0, 0])
+        day[0] += total
+        day[1] += cached or 0
 
 
 _PATH = r"""['"]?([~\w./@+-]+\.\w+|[~\w./@+-]*/[\w.@+-]+)['"]?"""
@@ -130,6 +140,7 @@ def tool_line(name, args):
 
 def parse_claude(path, sidechain=False):
     s = _new_session("claude", path, os.path.basename(path)[:-6])
+    counted = set()
     for line in _lines(path):
         s["prs"].update(PR_URL.findall(line))
         try:
@@ -170,6 +181,12 @@ def parse_claude(path, sidechain=False):
             s["ask"] = ""  # you answered
             s["turn_open"] = True
         elif d.get("type") == "assistant":
+            usage = m.get("usage") or {}
+            if usage and m.get("id") not in counted:  # a long message repeats its usage on each of its lines
+                counted.add(m.get("id"))
+                cached = usage.get("cache_read_input_tokens") or 0
+                _add_tokens(s, d.get("timestamp"), (usage.get("input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0)
+                            + cached + (usage.get("output_tokens") or 0), cached)
             if m.get("stop_reason"):
                 s["turn_open"] = m["stop_reason"] != "end_turn"
             if m.get("model") and not m["model"].startswith("<") and m["model"] not in s["models"]:
@@ -213,6 +230,9 @@ def parse_codex(path):
             s["cwd"] = p.get("cwd") or s["cwd"]
             if p.get("model") and p["model"] not in s["models"]:
                 s["models"].append(p["model"])
+        elif d.get("type") == "event_msg" and p.get("type") == "token_count" and not s.get("copied"):
+            usage = (p.get("info") or {}).get("last_token_usage") or {}
+            _add_tokens(s, d.get("timestamp"), usage.get("total_tokens"), usage.get("cached_input_tokens"))
         elif d.get("type") == "event_msg" and p.get("type") in ("task_started", "task_complete", "turn_aborted"):
             s["turn_open"] = p["type"] == "task_started"
         elif d.get("type") == "response_item" and p.get("type") in ("function_call", "custom_tool_call"):
@@ -372,7 +392,8 @@ def claude_agents(s, now):
         if now - at <= RECENT:
             agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
                            "running": not meta.get("finished") and now - at <= STALE, "at": at,
-                           "id": os.path.basename(log)[len("agent-"):-len(".jsonl")], "log": log if os.path.exists(log) else ""})
+                           "id": os.path.basename(log)[len("agent-"):-len(".jsonl")], "log": log if os.path.exists(log) else "",
+                           "tokens": (_cached(log, functools.partial(parse_claude, sidechain=True)) or {}).get("tokens", {}) if os.path.exists(log) else {}})
     return agents
 
 

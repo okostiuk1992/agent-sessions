@@ -22,7 +22,7 @@ def chat(id, prompt, **extra):
 
 
 SAMPLE = [
-    chat("a", "busy one", active=True, agents=[{"name": "reviewer", "task": "check it", "running": True, "at": NOW, "id": "x", "log": "", "session": None}]),
+    chat("a", "busy one", active=True, tokens_today=[2_500_000, 2_000_000], agents=[{"name": "reviewer", "task": "check it", "running": True, "at": NOW, "id": "x", "log": "", "session": None}]),
     chat("w", "asks one", waiting="Asked you a question", question="Which repo?\n  • api", ts=NOW - 3600),
     chat("r", "ready one", review="Finished: 2 files changed"),
     chat("u", "unpushed one", work=[{"root": "/nowhere/app", "branch": "main", "dirty": ["a.py"], "unpushed": []}]),
@@ -75,6 +75,12 @@ class Pages(unittest.TestCase):
             page = self.tab(group)
             for word in words:
                 self.assertIn(word, page, f"{group} tab lacks {word!r}")
+
+    def test_tokens_today_per_chat_and_harness(self):
+        page = self.tab("all")
+        self.assertIn("2.5M tokens today", page)
+        self.assertIn("Claude Code 2.5M tokens today", page)
+        self.assertIn("2.0M of them cached input (80%)", page)
 
     def test_tab_counts_leave_archived_out(self):
         page = self.tab("all")

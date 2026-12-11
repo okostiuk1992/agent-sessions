@@ -9,6 +9,7 @@ import shlex
 import sqlite3
 import subprocess
 import time
+from datetime import datetime
 from urllib.parse import quote
 
 from common import HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
@@ -136,6 +137,7 @@ def all_sessions():
         # The Claude desktop app says when work is ready; for other chats, judge from the chat itself.
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     attach_agents(sessions, children, now)
+    count_tokens_today(sessions)
     mark_overlaps(sessions)
     claimed = {}
     for s in sessions:
@@ -197,9 +199,18 @@ def attach_agents(sessions, children, now):
         if c["parent"] in by_id:
             by_id[c["parent"]]["agents"].append({"name": c["agent"] or "sub-agent", "task": c.get("task", ""), "at": c["ts"],
                                                   "running": c["turn_open"] and now - c.get("mtime", c["ts"]) <= STALE,
-                                                  "id": c["id"], "session": c if c["tool"] == "codex" else None})
+                                                  "id": c["id"], "session": c if c["tool"] == "codex" else None,
+                                                  "tokens": c.get("tokens", {})})
     for s in sessions:
         s["agents"].sort(key=lambda a: a["at"], reverse=True)
+
+
+def count_tokens_today(sessions):
+    """Set s["tokens_today"]: [total, cached input] the chat and its sub-agents used on today's local date."""
+    today = datetime.now().strftime("%Y-%m-%d")
+    for s in sessions:
+        days = [s.get("tokens", {}), *(a.get("tokens", {}) for a in s["agents"])]
+        s["tokens_today"] = [sum(d.get(today, [0, 0])[i] for d in days) for i in (0, 1)]
 
 
 def hold_for_side_sessions(sessions, records):

@@ -8,7 +8,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from common import HOME, PORT, _epoch
+from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
 from repos import github_repos, main_repo, repo_state
 import state
@@ -89,6 +89,18 @@ def _agents_html(s, shown=5):
     return f"<div class=agents>{lines}</div>" if lines else ""
 
 
+def _count(n):
+    return f"{n / 1e9:.1f}B" if n >= 1e9 else f"{n / 1e6:.1f}M" if n >= 1e6 else f"{n / 1e3:.0f}K" if n >= 1e3 else str(n)
+
+
+def _tokens_html(s):
+    """Tokens the chat and its sub-agents used today; how much was cached input on hover."""
+    total, cached = s.get("tokens_today") or [0, 0]
+    if not total:
+        return ""
+    return f"<div class=tokens title='{_count(cached)} of them cached input ({cached * 100 // total}%), with sub-agents'>{_count(total)} tokens today</div>"
+
+
 def _rows(sessions, in_project=False, group=""):
     """Table rows. Under a project heading the folder is not repeated, and a
     group's own state (such as Ready for review) is not repeated on each row."""
@@ -122,7 +134,7 @@ def _rows(sessions, in_project=False, group=""):
             f"<tr data-search='{search}'>"
             f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
-            f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div></td>"
+            f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
             f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
 
@@ -296,7 +308,11 @@ def index_page(group, project=""):
         options += f"<option value=__more>More projects… ({len(more)})</option>"
     picker = (f"<select id=proj title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
               f"<option value=''>All projects</option>{options}</select>")
-    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{picker}</header>
+    # Tokens used today per harness, by the chats on the page (archived ones too): their cost is spent either way.
+    today = {name: sum((s.get("tokens_today") or [0])[0] for s in everything if s["tool"] == tool) for tool, name in HARNESSES.items()}
+    usage = " · ".join(f"{name} {_count(n)}" for name, n in today.items() if n)
+    usage = f"<span class=usage title='Tokens used today, sub-agents included'>{usage} tokens today</span>" if usage else ""
+    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{usage}{picker}</header>
 <nav class=tabs data-version='{version()}'>{nav}</nav>
 <div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus>{COLLAPSE[0]}</div>
 {groups}
