@@ -10,10 +10,13 @@ for(const r of document.querySelectorAll('tr[data-search]'))r.hidden=!r.dataset.
 for(const d of document.querySelectorAll('details'))d.hidden=!d.querySelector('tr[data-search]:not([hidden])');
 if(t)for(const d of document.querySelectorAll('details:not([hidden])'))d.open=true;}
 q.addEventListener('input',filter);
-// Remember which groups you opened or closed, and refresh every 30 s while you are not searching.
+// Remember which groups you opened or closed.
 const KEY='groups:'+location.search;const saved=JSON.parse(sessionStorage.getItem(KEY)||'{}');
 for(const d of document.querySelectorAll('details')){if(d.dataset.key in saved)d.open=saved[d.dataset.key];
 d.addEventListener('toggle',()=>{if(!q.value){saved[d.dataset.key]=d.open;sessionStorage.setItem(KEY,JSON.stringify(saved));}});}
-setInterval(()=>{if(!q.value&&document.visibilityState==='visible')location.reload();},30000);
+// Reload when what the page shows has changed (the server rescans every 5 s), unless you are searching.
+const shown=document.querySelector('nav.tabs').dataset.version;
+setInterval(async()=>{if(q.value||document.visibilityState!=='visible')return;
+try{if(await(await fetch('/version',{cache:'no-store'})).text()!==shown)location.reload();}catch(e){}},2000);
 // "Show all projects" on an empty, filtered tab.
 for(const a of document.querySelectorAll('[data-reset]'))a.addEventListener('click',e=>{e.preventDefault();document.cookie='project=;path=/;max-age=0;samesite=strict';location.reload();});

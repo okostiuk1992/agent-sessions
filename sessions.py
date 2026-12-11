@@ -6,6 +6,7 @@ Run: python3 sessions.py   then open http://127.0.0.1:7340
 """
 import functools
 import glob
+import hashlib
 import html
 import json
 import re
@@ -1109,7 +1110,7 @@ def index_page(group, project=""):
     picker = (f"<select id=proj title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
               f"<option value=''>All projects</option>{options}</select>")
     body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{picker}</header>
-<nav class=tabs>{nav}</nav>
+<nav class=tabs data-version='{version()}'>{nav}</nav>
 <div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus>{COLLAPSE[0]}</div>
 {groups}
 <script>{JS}</script>{COLLAPSE[1]}"""
@@ -1240,6 +1241,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
             return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
+        if url.path == "/version":
+            return self._send(200, version(), "text/plain", [("Cache-Control", "no-store")])
         if url.path == "/s":
             s = find(qs.get("tool"), qs.get("id"))
             return self._send(200, session_page(s)) if s else self._send(404, page("Not found", "<p>No such session. <a href=/>Back</a></p>"))
@@ -1316,25 +1319,51 @@ def notices(sessions, prs):
     return found
 
 
-def watch_for_waiting(interval=30):
-    """Send a macOS notification when a chat starts waiting for you, stalls,
-    overlaps another chat or becomes ready for review, or one of your pull
-    requests starts failing or gets changes requested; and keep the open pull
-    requests fresh. What is already so when this starts is not announced."""
-    global _open_prs
-    seen = None
+def watch_for_waiting(interval=5):
+    """Rescan the chats every few seconds and send a macOS notification when a
+    chat starts waiting for you, stalls, overlaps another chat or becomes ready
+    for review, or one of your pull requests starts failing or gets changes
+    requested. What is already so when this starts is not announced; nor is
+    what the first pull request lookup finds."""
+    seen, had_prs = None, False
     while True:
         try:
             sessions = [s for s in snapshot(refresh=True) if not s["archived"]]
-            _open_prs = open_pull_requests(sessions)
-            now = notices(sessions, _open_prs)
+            prs = _open_prs
+            now = notices(sessions, prs)
             if seen is not None:
+                if prs is not None and not had_prs:
+                    seen |= {key for key in now if key[0] == "pr"}
                 for key in now.keys() - seen:
                     notify(*now[key])
-            seen = set(now)
+            seen, had_prs = set(now), prs is not None
         except Exception as error:  # keep watching whatever one pass hits
             print("watch:", error)
         time.sleep(interval)
+
+
+def watch_prs(interval=30):
+    """Keep your open pull requests fresh. Apart from the chat scan: a lookup
+    can take seconds and must not hold the chats up."""
+    global _open_prs
+    while True:
+        try:
+            _open_prs = open_pull_requests([s for s in snapshot() if not s["archived"]])
+        except Exception as error:
+            print("prs:", error)
+        time.sleep(interval)
+
+
+def version():
+    """A digest of what the page shows, so an open page reloads only when it changes."""
+    shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"][:16], s["active"], s["waiting"], s["question"],
+              s["review"], s["stalled"], s["children"], s["archived"], sorted(s["overlap"]),
+              [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
+              [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
+    prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
+           for pr, chats in _open_prs or []] if _open_prs is not None else None
+    return hashlib.sha1(json.dumps([shown, prs], default=str).encode()).hexdigest()[:16]
+
 
 def reload_on_change():
     """Restart this server when sessions.py or static/ changes, once the new
@@ -1361,6 +1390,7 @@ def reload_on_change():
 
 if __name__ == "__main__":
     threading.Thread(target=watch_for_waiting, daemon=True).start()
+    threading.Thread(target=watch_prs, daemon=True).start()
     threading.Thread(target=reload_on_change, daemon=True).start()
     print(f"Agent sessions on http://127.0.0.1:{PORT}")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

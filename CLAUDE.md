@@ -17,7 +17,7 @@ A local page (`sessions.py`, port 7340; its CSS and JavaScript in `static/`) for
 
 ## How it works
 
-- A watcher thread rebuilds `snapshot()` every 30 s and sends notifications. Pages read the snapshot and do not rescan.
+- A watcher thread rebuilds `snapshot()` every 5 s and sends notifications; another refreshes pull requests every 30 s, so slow `gh` calls never hold the chats up. Pages read the snapshot and do not rescan; an open page polls `/version` (a digest of what it shows) every 2 s and reloads only when it changes.
 - `gh` runs from `~`: inside a repository it takes its host from the git remote, and SSH host aliases break it. Each of the user's `gh` accounts is tried in turn.
 - Pull requests: every open PR any account authored (`gh search prs --author @me`, cached 2 min), plus PRs the chats mention; the PR tab is not limited to 24 hours.
 - `archived.json` holds chats hidden on this page (Claude Code and Antigravity have no archive command). It is git-ignored.
