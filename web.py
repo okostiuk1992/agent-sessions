@@ -12,7 +12,7 @@ from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
 from repos import github_repos, main_repo, repo_state
 import state
-from state import archive, chat_version, find, find_agent, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
+from state import archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
 
 
 # --- Pages ----------------------------------------------------------------
@@ -316,7 +316,10 @@ def index_page(group, project=""):
     today = {name: sum((s.get("tokens_today") or [0])[0] for s in everything if s["tool"] == tool) for tool, name in HARNESSES.items()}
     usage = " · ".join(f"{name} {_count(n)}" for name, n in today.items() if n)
     usage = f"<span class=usage title='Tokens used today, sub-agents included'>{usage} tokens today</span>" if usage else ""
-    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{usage}{picker}</header>
+    # A source the page cannot read: say so, rather than silently showing less.
+    health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
+                     f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
+    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{usage}{picker}</header>{health}
 <nav class=tabs data-version='{version()}'>{nav}</nav>
 <div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus>{COLLAPSE[0]}</div>
 {groups}

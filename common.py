@@ -21,6 +21,9 @@ HOME = os.path.expanduser("~")
 
 
 _cache = {}  # path -> (mtime, session)
+FAILED = {}  # path -> (source, error): files whose latest read failed, for the page's health notice
+PROBLEMS = {}  # source -> what fails there now (a database, GitHub), set and cleared by each try
+SOURCES = {"parse_claude": "Claude Code", "parse_codex": "Codex", "_read_json": "Claude desktop app"}
 
 
 def _cached(path, parse):
@@ -30,8 +33,11 @@ def _cached(path, parse):
         return hit[1]
     try:
         session = parse(path)
-    except Exception:
+        FAILED.pop(path, None)
+    except Exception as error:  # a harness changed its format, or the file is cut short
         session = None
+        name = getattr(getattr(parse, "func", parse), "__name__", "")
+        FAILED[path] = (SOURCES.get(name, name), f"{type(error).__name__}: {error}")
     _cache[path] = (mtime, session)
     return session
 

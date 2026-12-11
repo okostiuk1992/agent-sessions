@@ -289,7 +289,9 @@ def parse_codex(path):
             if p["role"] == "assistant" or _is_prompt(text):
                 s["messages"].append((p["role"], text, d.get("timestamp", "")))
     s["pending"] = _unfinished(s)
-    return s if s["id"] else None
+    if not s["id"]:
+        raise ValueError("no session_meta with an id")  # every Codex file starts with one: the format changed
+    return s
 
 
 # --- Antigravity: summaries only (full transcripts are protobuf) -------------

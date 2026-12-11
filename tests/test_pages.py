@@ -86,6 +86,15 @@ class Pages(unittest.TestCase):
     def test_shared_folder_warning(self):
         self.assertIn("Same folder as: busy one", self.tab("active"))
 
+    def test_lasting_read_problem_shows_in_the_header(self):
+        saved = state._health
+        self.addCleanup(setattr, state, "_health", saved)
+        state._health = {"Antigravity": ("summaries unreadable: OperationalError: no such column", NOW - 120),
+                         "Codex": ("1 file unreadable", NOW - 5)}
+        page = self.tab("active")
+        self.assertIn("Cannot read Antigravity since", page)
+        self.assertNotIn("Cannot read Codex", page)
+
     def test_tab_counts_leave_archived_out(self):
         page = self.tab("all")
         self.assertIn(">All <span class=muted>6</span>", page)

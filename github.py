@@ -5,7 +5,7 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from common import HOME
+from common import HOME, PROBLEMS
 
 
 PR_TTL = 120  # seconds to keep a pull request's status before asking GitHub again
@@ -94,12 +94,20 @@ def my_open_prs():
         return _search[1]
     if _accounts is None:
         _accounts = _gh_accounts()
-    keys = set()
+    keys, errors = set(), []
     for token in _accounts.values():
         result = _gh_run(["gh", "search", "prs", "--author", "@me", "--state", "open", "--limit", "200",
                           "--json", "repository,number"], env={**os.environ, "GH_TOKEN": token})
         if result.returncode == 0:
             keys.update((d["repository"]["nameWithOwner"], str(d["number"])) for d in json.loads(result.stdout))
+        else:
+            errors.append((result.stderr.strip().splitlines() or ["?"])[-1])
+    if not _accounts:
+        PROBLEMS["GitHub"] = "gh has no logged-in account: run gh auth login"
+    elif len(errors) == len(_accounts):
+        PROBLEMS["GitHub"] = f"pull request search failed: {errors[0]}"
+    else:
+        PROBLEMS.pop("GitHub", None)
     _search = (time.time(), keys)
     return keys
 

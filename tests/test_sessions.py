@@ -295,6 +295,23 @@ class Prompts(unittest.TestCase):
         self.assertEqual(s["messages"][0][1], " /doctor prompt-audit &amp; more")
 
 
+class Health(unittest.TestCase):
+    def test_failed_read_is_reported_until_it_reads(self):
+        path = transcript([codex("event_msg", type="task_started")])  # no session_meta: an unknown format
+        self.assertIsNone(common._cached(path, harness.parse_codex))
+        self.assertEqual(common.FAILED[path][0], "Codex")
+        state.check_health({path}, 1000)
+        self.assertIn("1 file unreadable (ValueError", state._health["Codex"][0])
+        self.assertEqual(state.health_problems(1030), {})  # under a minute: maybe a file mid-write
+        self.assertIn("Codex", state.health_problems(1061))
+        with open(path, "w") as f:
+            f.write(json.dumps(codex("session_meta", id="x", cwd="/w")))
+        os.utime(path, (2000, 2000))
+        common._cached(path, harness.parse_codex)
+        state.check_health({path}, 2000)
+        self.assertEqual(state._health, {})
+
+
 class UnclaimedWork(unittest.TestCase):
     def test_change_goes_to_the_chat_active_after_it(self):
         now = time.time()

@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from urllib.parse import quote
 
-from common import HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
+from common import FAILED, PROBLEMS, HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
 from repos import assign_unclaimed, mark_overlaps, repo_state, unpushed_work
 from github import open_pull_requests
@@ -110,8 +110,10 @@ def all_sessions():
             sessions.append({**session, "ts": ts, "updated": _iso(ts), "mtime": mtime, "path": path})
     try:
         sessions += [s for s in antigravity_sessions() if now - s["ts"] <= RECENT]
-    except (OSError, sqlite3.Error, ValueError):
-        pass
+        PROBLEMS.pop("Antigravity", None)
+    except (OSError, sqlite3.Error, ValueError) as error:  # a schema change, or the database is busy
+        PROBLEMS["Antigravity"] = f"summaries unreadable: {type(error).__name__}: {error}"
+    check_health({path for path, _ in files if now - os.path.getmtime(path) <= RECENT}, now)
     # Sub-agents are listed under the chat that started them, not as chats of their own.
     children = [s for s in sessions if s.get("parent")]
     runs = [s for s in sessions if s.get("review_run") and not s.get("parent")]
@@ -224,6 +226,29 @@ def mark_shared_folders(sessions):
 
 
 REVIEW_NAMES = {"codex": "Codex review", "agy": "Antigravity review"}
+
+
+_health = {}  # source -> (what fails, since when)
+
+
+def check_health(paths, now):
+    """Set _health from this scan: per source, files whose latest read failed
+    (of those scanned) and other failures (a database, GitHub), each with the
+    time it started. The page warns instead of silently showing less."""
+    global _health
+    failed = {}
+    for path, (source, error) in list(FAILED.items()):
+        if path in paths:
+            failed.setdefault(source, []).append(error)
+    current = {source: f"{len(errors)} file{'s' if len(errors) != 1 else ''} unreadable ({errors[0]})" for source, errors in failed.items()}
+    current.update(PROBLEMS)
+    _health = {source: (text, _health.get(source, (None, now))[1]) for source, text in current.items()}
+
+
+def health_problems(now=None):
+    """The problems that have lasted a minute: a file caught mid-write fixes itself sooner."""
+    now = now or time.time()
+    return {source: (text, since) for source, (text, since) in _health.items() if now - since >= 60}
 
 
 def link_review_runs(sessions, runs, now):
@@ -388,6 +413,8 @@ def notices(sessions, prs):
                                      ("review", "Ready for review" if s["review"] else "", s["review"])):
             if reason:
                 found[(s["tool"], s["id"], kind, detail)] = (f"{HARNESSES[s['tool']]}: {reason}", name)
+    for source, (text, _since) in health_problems().items():
+        found[("health", source)] = (f"Agent sessions cannot read {source}", text)
     # Your pull requests: CI starts failing, or a reviewer asks for changes.
     for pr, _chats in prs or []:
         for state in (pr["checks"], pr["review"]):
@@ -445,4 +472,4 @@ def version():
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
            for pr, chats in _open_prs or []] if _open_prs is not None else None
-    return hashlib.sha1(json.dumps([shown, prs], default=str).encode()).hexdigest()[:16]
+    return hashlib.sha1(json.dumps([shown, prs, sorted(health_problems())], default=str).encode()).hexdigest()[:16]
