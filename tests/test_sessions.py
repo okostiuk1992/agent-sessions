@@ -204,9 +204,14 @@ class AntigravitySummary(unittest.TestCase):
         self.assertEqual(m.approval_request(pb(1, b"x") + b"\x10\x9f\x02" + self.step(b"ask")),
                          "run_command make test\nIt stops a running dev server.")
 
-    def test_no_pending_step_or_other_policy(self):
+    def test_mcp_tool_step(self):
+        arg = lambda k, v: pb(1, pb(1, k) + pb(2, v))
+        step = (pb(5, pb(4, pb(1, b"call_2") + pb(2, b"call_mcp_tool")) + b"\xb0\x02\x03")
+                + pb(140, arg(b"Arguments", b'{"value":"x"}') + arg(b"ServerName", b"devtools") + arg(b"ToolName", b"fill")))
+        self.assertEqual(m.approval_request(pb(8, pb(1, step))), 'call_mcp_tool devtools/fill\n{"value":"x"}')
+
+    def test_no_pending_step(self):
         self.assertEqual(m.approval_request(pb(1, b"x") + b"\x10\x9f\x02"), "")
-        self.assertEqual(m.approval_request(self.step(b"auto")), "")
         self.assertEqual(m.approval_request(None), "")
         self.assertEqual(m.approval_request(b"\x0a\x05ab"), "")  # cut short
 

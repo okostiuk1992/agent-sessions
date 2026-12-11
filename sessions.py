@@ -267,17 +267,17 @@ def _pb_text(data, *path):
 
 def approval_request(raw):
     """What an Antigravity chat waits for you to allow, as text, or "". Its
-    summary keeps the pending step at field 8.1: policy 5.34.4 "ask" means it
-    needs you, 5.34.5 says why, 5.4.2 names the tool and 140.1 holds its
-    arguments. A running chat sits like that, unchanged, until you answer."""
+    summary keeps a step that needs you at field 8.1, whatever the tool: 5.4.2
+    names the tool, 140.1 holds its arguments (CommandLine, or ServerName,
+    ToolName and Arguments for an MCP tool) and 5.34.5, when present, says
+    why. A running chat sits like that, unchanged, until you answer."""
     data = raw.encode() if isinstance(raw, str) else raw or b""
     try:
         for step in _pb_values(data, 8, 1):
-            if _pb_text(step, 5, 34, 4) != "ask":
-                continue
             args = {_pb_text(kv, 1): _pb_text(kv, 2) for kv in _pb_values(step, 140, 1)}
-            tool = " ".join(filter(None, [_pb_text(step, 5, 4, 2), args.get("CommandLine")]))
-            return "\n".join(filter(None, [tool, _pb_text(step, 5, 34, 5)])) or "A step needs your approval"
+            what = args.get("CommandLine") or "/".join(filter(None, [args.get("ServerName"), args.get("ToolName")]))
+            lines = [" ".join(filter(None, [_pb_text(step, 5, 4, 2), what])), args.get("Arguments", "")[:300], _pb_text(step, 5, 34, 5)]
+            return "\n".join(filter(None, lines)) or "A step needs your approval"
     except (IndexError, ValueError):
         pass
     return ""
