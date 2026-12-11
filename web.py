@@ -9,11 +9,11 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from common import HARNESSES, HOME, PORT, _epoch
+from common import HARNESSES, HOME, PORT, _epoch, _read_json
 from harness import _title
 from repos import commits_today, github_repos, main_repo, repo_state, worktrees
 import state
-from state import archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
+from state import PHONE_KINDS, archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, resume_command, save_phone_settings, send_phone, set_hidden, snapshot, version
 
 
 # --- Pages ----------------------------------------------------------------
@@ -349,6 +349,44 @@ def _day_summary(n):
     return f"<div class=day-summary>{' · '.join(parts)}</div>"
 
 
+def settings_page(qs):
+    """Settings: phone push notifications through ntfy, saved to phone.json."""
+    config = _read_json(state.PHONE_FILE) or {}
+    kinds = config.get("kinds") if isinstance(config.get("kinds"), list) else list(PHONE_KINDS)
+    quiet = config.get("quiet") if isinstance(config.get("quiet"), list) and len(config["quiet"]) == 2 else None
+    value = lambda v: html.escape(str(v), quote=True)
+    topic = config.get("topic", "")
+    note = (f"<p class=health>{html.escape(qs['error'])}</p>" if qs.get("error") else
+            "<p class=saved>Saved.</p>" if qs.get("saved") else
+            "<p class=saved>Saved, and a test notification sent. It should be on your phone now.</p>" if qs.get("tested") else "")
+    checks = "".join(f"<label class=check><input type=checkbox name=kinds value={k}{' checked' if k in kinds else ''}> {html.escape(label)}</label>"
+                     for k, label in PHONE_KINDS.items())
+    subscribe = (f"<p class=muted>On your phone: install the ntfy app and subscribe to <code>{html.escape(topic)}</code> on "
+                 f"<code>{html.escape(config.get('server', 'https://ntfy.sh'))}</code>.</p>") if topic else ""
+    body = f"""<p><a href=/>← All sessions</a></p><h1>Settings</h1>{note}
+<form method=post action=/settings class=settings>
+<h2>Phone notifications</h2>
+<p class=muted>Sent through <a href=https://ntfy.sh target=_blank>ntfy</a> as well as to this Mac. Leave the topic empty to turn them off.
+Anyone who knows the topic can read it on a public server: make it long and random.</p>
+<label>Topic <span class=row><input name=topic id=topic value='{value(topic)}' placeholder='off' pattern='[A-Za-z0-9_-]{{1,64}}'>
+<button type=button class=alt onclick="topic.value='agent-sessions-'+[...crypto.getRandomValues(new Uint8Array(10))].map(b=>b.toString(16).padStart(2,'0')).join('')">New random topic</button></span></label>
+{subscribe}
+<label>Server <input name=server value='{value(config.get("server", "https://ntfy.sh"))}'></label>
+<label>Access token <input type=password name=token autocomplete=off placeholder='{"set: leave empty to keep it" if config.get("token") else "only for a server with access control"}'></label>
+{"<label class=check><input type=checkbox name=clear_token value=1> Remove the saved token</label>" if config.get("token") else ""}
+<h3>What a notification says</h3>
+<label class=check><input type=radio name=detail value=brief{'' if config.get('full') else ' checked'}> Kind and project only, e.g. “Waiting for you · solution-dashcare”</label>
+<label class=check><input type=radio name=detail value=full{' checked' if config.get('full') else ''}> Also the prompt or pull request title (they pass through the ntfy server)</label>
+<h3>Send these to the phone</h3>{checks}
+<h3>Quiet hours</h3>
+<label class=check><input type=checkbox name=quiet_on value=1{' checked' if quiet else ''}> Hold phone notifications from
+<input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}'> to <input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}'>,
+then send one summary</label>
+<div class=actions><button>Save</button><button formaction=/settings/test class=alt>Save and send a test</button></div>
+</form>"""
+    return page("Settings", body)
+
+
 def index_page(group, project=""):
     everything = snapshot()
     latest = {}  # project -> its newest chat activity
@@ -419,7 +457,7 @@ def index_page(group, project=""):
     # A source the page cannot read: say so, rather than silently showing less.
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
                      f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
-    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{usage}{picker}</header>{health}
+    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{usage}{picker}<a class=gear href=/settings title=Settings>⚙</a></header>{health}
 <nav class=tabs data-version='{version()}'>{nav}</nav>
 <div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus>{COLLAPSE[0]}</div>
 {groups}
@@ -578,6 +616,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/":
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
             return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
+        if url.path == "/settings":
+            return self._send(200, settings_page(qs))
         if url.path == "/version":  # with tool and id: one chat's page
             s = (find_agent(qs.get("tool"), qs.get("id"), qs["agent"])[1] if "agent" in qs else find(qs.get("tool"), qs.get("id"))) if "id" in qs else None
             digest = chat_version(s) if s else "gone" if "id" in qs else version()
@@ -593,12 +633,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, "not found", "text/plain")
 
     def do_POST(self):
-        # Only this page may open sessions: refuse requests from other sites.
+        # Only this page may open sessions or change settings: refuse requests from other sites.
         origin = self.headers.get("Origin", "")
         if origin not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
-        form = {k: v[0] for k, v in parse_qs(self.rfile.read(min(length, 4096)).decode()).items()}
+        fields = parse_qs(self.rfile.read(min(length, 8192)).decode())
+        if self.path in ("/settings", "/settings/test"):
+            error = save_phone_settings(fields)
+            if not error and self.path == "/settings/test":
+                sent = send_phone("Agent sessions", "Test", "Test from Agent sessions settings")
+                error = "" if sent else "Nothing sent: set a topic first."
+            note = f"error={quote(error)}" if error else ("tested=1" if self.path == "/settings/test" else "saved=1")
+            return self._send(303, "", headers=[("Location", f"/settings?{note}")])
+        form = {k: v[0] for k, v in fields.items()}
         s = find(form.get("tool"), form.get("id"))
         if not s:
             return self._send(404, "no such session", "text/plain")

@@ -1,7 +1,9 @@
 """Rendered pages: every tab, a chat and a sub-agent, on fixed sample data.
 Run: python3 -m unittest discover tests"""
+import json
 import os
 import sys
+import tempfile
 import time
 import unittest
 from html.parser import HTMLParser
@@ -117,6 +119,26 @@ class Pages(unittest.TestCase):
         self.assertIn("git -C /nowhere/app worktree remove /nowhere/app-wt/a", page)
         self.assertIn("2 uncommitted, 1 not pushed", page)
         self.assertIn("git -C /nowhere/app worktree prune", page)
+
+    def test_settings_save_and_page(self):
+        old = state.PHONE_FILE
+        state.PHONE_FILE = os.path.join(tempfile.mkdtemp(), "phone.json")
+        self.addCleanup(setattr, state, "PHONE_FILE", old)
+        form = {"topic": ["agent-x1"], "server": ["https://ntfy.sh/"], "token": ["tk"], "detail": ["brief"],
+                "kinds": ["wait", "pr"], "quiet_on": ["1"], "quiet_start": ["22:00"], "quiet_end": ["08:00"]}
+        self.assertEqual(state.save_phone_settings(form), "")
+        self.assertEqual(json.load(open(state.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk",
+                                                             "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]})
+        self.assertEqual(state.save_phone_settings({**form, "token": [""], "kinds": list(state.PHONE_KINDS), "quiet_on": []}), "")
+        self.assertEqual(json.load(open(state.PHONE_FILE)), {"topic": "agent-x1", "server": "https://ntfy.sh", "token": "tk"})  # token kept
+        page = check(self, web.settings_page({"saved": "1"}))
+        self.assertIn("value='agent-x1'", page)
+        self.assertIn("Saved.", page)
+        self.assertNotIn("tk", page.split("Access token")[1][:200])  # the token is never shown
+        self.assertIn("server must be", state.save_phone_settings({**form, "server": ["http://example.com"]}))
+        self.assertIn("topic is", state.save_phone_settings({**form, "topic": ["bad topic"]}))
+        self.assertEqual(state.save_phone_settings({"topic": [""]}), "")
+        self.assertFalse(os.path.exists(state.PHONE_FILE))  # off
 
     def test_tab_counts_leave_archived_out(self):
         page = self.tab("all")

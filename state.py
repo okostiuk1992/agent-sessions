@@ -385,7 +385,44 @@ def notify(title, message, brief="", kind=None):
     send_phone(title, message, brief, kind)
 
 
-PHONE_KINDS = ("wait", "review", "stalled", "overlap", "shared", "pr", "health")
+PHONE_KINDS = {"wait": "A chat waits for you", "review": "A chat is ready for review", "stalled": "A chat stalled",
+               "overlap": "Two chats edited the same files", "shared": "Two active chats share a folder",
+               "pr": "A pull request fails its checks or gets changes requested", "health": "The page cannot read a harness's data"}
+
+
+def save_phone_settings(form):
+    """Write phone.json from the Settings form, or remove it when the topic is
+    empty (phone notifications off). form: field -> list of values.
+    Returns an error to show, or "" when saved."""
+    one = lambda name: (form.get(name) or [""])[0].strip()
+    topic, server = one("topic"), one("server") or "https://ntfy.sh"
+    if not topic:
+        if os.path.exists(PHONE_FILE):
+            os.remove(PHONE_FILE)
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", topic):
+        return "A topic is 1 to 64 letters, digits, - or _."
+    if not re.match(r"https://|http://(127\.0\.0\.1|localhost)[:/]", server):
+        return "The server must be an https:// address (or http:// on this Mac)."
+    config = {"topic": topic, "server": server.rstrip("/")}
+    old = _read_json(PHONE_FILE) or {}
+    token = one("token") or ("" if one("clear_token") else old.get("token", ""))
+    if token:
+        config["token"] = token
+    if one("detail") == "full":
+        config["full"] = True
+    kinds = [k for k in form.get("kinds", []) if k in PHONE_KINDS]
+    if len(kinds) != len(PHONE_KINDS):
+        config["kinds"] = kinds
+    if one("quiet_on"):
+        start, end = one("quiet_start"), one("quiet_end")
+        if not all(re.fullmatch(r"[0-2]\d:[0-5]\d", t) for t in (start, end)):
+            return "Quiet hours need a start and an end, such as 22:00 and 08:00."
+        config["quiet"] = [start, end]
+    with open(PHONE_FILE + ".new", "w") as f:
+        json.dump(config, f, indent=1)
+    os.replace(PHONE_FILE + ".new", PHONE_FILE)
+    return ""
 
 
 def notice_kind(key):

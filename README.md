@@ -30,7 +30,7 @@ The page also warns when two chats edited the same files, when two active chats 
 
 macOS notifications when a chat starts waiting, stalls, is ready for review or overlaps another, when a PR's checks fail or a reviewer asks for changes, and when a data source breaks.
 
-To get them on your phone too, create `phone.json` (git-ignored) and subscribe to the topic in the [ntfy](https://ntfy.sh) app:
+To get them on your phone too, open **Settings** (⚙ in the header), set an ntfy topic (or make a random one) and subscribe to it in the [ntfy](https://ntfy.sh) app. The settings live in `phone.json` (git-ignored):
 
 ```json
 {"topic": "a-long-random-name", "server": "https://ntfy.sh", "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]}
