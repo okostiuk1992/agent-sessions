@@ -128,6 +128,10 @@ def _rows(sessions, in_project=False, group=""):
             hover = "\n".join(f"{o['title']}: {f}" for o in s["overlap"].values() for f in o["files"])
             labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
                        f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
+        if s.get("shared"):
+            names = ", ".join(c["prompt"][:40] for c in s["shared"])
+            labels += (f"<span class=shared title='Agents in one folder can overwrite each other&#39;s changes. Give one its own git worktree.'>"
+                       f"Same folder as: {html.escape(names)}</span>")
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         labels += _agents_html(s)
         rows.append(

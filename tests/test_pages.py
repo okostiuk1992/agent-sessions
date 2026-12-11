@@ -23,6 +23,7 @@ def chat(id, prompt, **extra):
 
 SAMPLE = [
     chat("a", "busy one", active=True, tokens_today=[2_500_000, 2_000_000], agents=[{"name": "reviewer", "task": "check it", "running": True, "at": NOW, "id": "x", "log": "", "session": None}]),
+    chat("s", "shares one", active=True, shared=[{"key": "claude:a", "prompt": "busy one"}]),
     chat("w", "asks one", waiting="Asked you a question", question="Which repo?\n  • api", ts=NOW - 3600),
     chat("r", "ready one", review="Finished: 2 files changed"),
     chat("u", "unpushed one", work=[{"root": "/nowhere/app", "branch": "main", "dirty": ["a.py"], "unpushed": []}]),
@@ -82,9 +83,12 @@ class Pages(unittest.TestCase):
         self.assertIn("Claude Code 2.5M tokens today", page)
         self.assertIn("2.0M of them cached input (80%)", page)
 
+    def test_shared_folder_warning(self):
+        self.assertIn("Same folder as: busy one", self.tab("active"))
+
     def test_tab_counts_leave_archived_out(self):
         page = self.tab("all")
-        self.assertIn(">All <span class=muted>5</span>", page)
+        self.assertIn(">All <span class=muted>6</span>", page)
         self.assertNotIn("hidden one", page)
 
     def test_project_filter_with_nothing_offers_all_projects(self):

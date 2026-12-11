@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from common import HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
-from repos import assign_unclaimed, mark_overlaps, unpushed_work
+from repos import assign_unclaimed, mark_overlaps, repo_state, unpushed_work
 from github import open_pull_requests
 
 
@@ -138,6 +138,7 @@ def all_sessions():
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     attach_agents(sessions, children, now)
     count_tokens_today(sessions)
+    mark_shared_folders(sessions)
     mark_overlaps(sessions)
     claimed = {}
     for s in sessions:
@@ -203,6 +204,21 @@ def attach_agents(sessions, children, now):
                                                   "tokens": c.get("tokens", {})})
     for s in sessions:
         s["agents"].sort(key=lambda a: a["at"], reverse=True)
+
+
+def mark_shared_folders(sessions):
+    """Set s["shared"]: the other chats active right now in the same working
+    folder (a git worktree counts as its own folder). Agents there can
+    overwrite each other's changes; a worktree each keeps them apart."""
+    by_folder = {}
+    for s in sessions:
+        s["shared"] = []
+        if s["active"] and s["cwd"] and not s["archived"]:
+            state = repo_state(s["cwd"])
+            by_folder.setdefault(state["root"] if state else s["cwd"], []).append(s)
+    for chats in by_folder.values():
+        for s in chats:
+            s["shared"] = [{"key": f"{c['tool']}:{c['id']}", "prompt": c["prompt"] or c["title"] or "(no prompt)"} for c in chats if c is not s]
 
 
 def count_tokens_today(sessions):
@@ -339,6 +355,8 @@ def notices(sessions, prs):
         # kind, the notice (empty: none), and what makes it new when it changes
         for kind, reason, detail in (("wait", s["waiting"], s["waiting"]),
                                      ("overlap", "Same files as another chat" if s["overlap"] else "", tuple(sorted(s["overlap"]))),
+                                     ("shared", "Same folder as another active chat" if s.get("shared") else "",
+                                      tuple(sorted(c["key"] for c in s.get("shared", [])))),
                                      ("stalled", "Stalled" if s["stalled"] else "", ""),
                                      ("review", "Ready for review" if s["review"] else "", s["review"])):
             if reason:
@@ -395,7 +413,7 @@ def chat_version(s):
 def version():
     """A digest of what the page shows, so an open page reloads only when it changes."""
     shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"][:16], s["active"], s["waiting"], s["question"],
-              s["review"], s["stalled"], s["children"], s["archived"], sorted(s["overlap"]),
+              s["review"], s["stalled"], s["children"], s["archived"], sorted(s["overlap"]), [c["key"] for c in s.get("shared", [])],
               [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])

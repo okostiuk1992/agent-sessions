@@ -251,6 +251,18 @@ class ShellWrites(unittest.TestCase):
         self.assertIn("/w/src/app.py", s["edited"])
 
 
+class SharedFolders(unittest.TestCase):
+    def test_active_chats_in_one_worktree(self):
+        old = state.repo_state
+        state.repo_state = lambda cwd: {"root": "/r/wt" if "wt" in cwd else "/r"}
+        self.addCleanup(setattr, state, "repo_state", old)
+        mk = lambda id, cwd, active=True: {"tool": "codex", "id": id, "prompt": id, "title": "", "cwd": cwd, "active": active, "archived": False}
+        a, b, worktree, idle = mk("a", "/r/src"), mk("b", "/r"), mk("w", "/r/wt"), mk("i", "/r", active=False)
+        state.mark_shared_folders([a, b, worktree, idle])
+        self.assertEqual([c["prompt"] for c in a["shared"]], ["b"])
+        self.assertEqual((worktree["shared"], idle["shared"]), ([], []))
+
+
 class UnclaimedWork(unittest.TestCase):
     def test_change_goes_to_the_chat_active_after_it(self):
         now = time.time()
