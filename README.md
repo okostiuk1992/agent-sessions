@@ -3,11 +3,12 @@
 One local page for every Claude Code, Codex and Antigravity chat on this Mac from the last 24 hours, made for running many agents at once.
 
 ```sh
+./install.sh     # once: links bin/sessions-start and bin/sessions-stop into ~/.local/bin, starts the page, opens Settings
 sessions-start   # http://127.0.0.1:7340
 sessions-stop
 ```
 
-`sessions-start` and `sessions-stop` live in `~/.local/bin`; or run `python3 sessions.py`. Python standard library only; it uses `git`, `gh` (pull requests), `osascript` (notifications) and `open`.
+In Settings, turn on start at login and the menu bar icon. Or run `python3 sessions.py`. Python standard library only; it uses `git`, `gh` (pull requests), `osascript` (notifications) and `open`.
 
 ## Tabs
 

@@ -26,7 +26,7 @@ Read `state._open_prs` through the module: the PR thread replaces it.
 - Test: `python3 -m unittest discover tests`; GitHub Actions (`.github/workflows/tests.yml`) runs them on every push. Pipe the output only after checking the exit status: `cmd | tail` hides a failure from `&&`.
 - `tests/test_pages.py` renders every tab, a chat and a sub-agent on sample data and checks the HTML is balanced.
 - `tests/test_real_cases.py` runs the whole scan on a fake home folder: `tests/fixtures/home` holds one file per case found in real use, in the harness's own format with made-up content (`@-N@` = N seconds before the test runs), and the test builds an Antigravity database. When a harness's format surprises the page, add the case there with the expected status before fixing it.
-- Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
+- Run: `python3 sessions.py`, or `bin/sessions-start` / `bin/sessions-stop`, which `./install.sh` links into `~/.local/bin`.
 - The server restarts itself (same process, `os.execv`) within a second of a change to any `*.py` file or `static/`, once the new code imports; until then the old code keeps serving. `server.log` says which.
 
 ## Architecture and code rules

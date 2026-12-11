@@ -1,0 +1,6 @@
+#!/bin/sh
+# Start the agent sessions page (http://127.0.0.1:7340) in the background.
+dir=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+if pgrep -f agent-sessions/sessions.py >/dev/null; then echo "already running: http://127.0.0.1:7340"; exit 0; fi
+nohup python3 "$dir/sessions.py" >"$dir/server.log" 2>&1 &
+echo "started: http://127.0.0.1:7340"

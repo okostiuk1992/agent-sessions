@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stop the agent sessions page.
+pkill -f agent-sessions/sessions.py && echo stopped || echo "not running"
