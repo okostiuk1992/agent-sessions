@@ -52,6 +52,39 @@ def prune_hidden(keys, present):
     return kept
 
 
+REVIEWED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reviewed.json")
+
+
+def reviewed():
+    """Chats you marked reviewed (or opened), "tool:id" -> the chat's last
+    activity then. Ready for review stays cleared until it has newer activity."""
+    return _read_json(REVIEWED_FILE) or {}
+
+
+def _save_reviewed(marks):
+    with open(REVIEWED_FILE, "w") as f:
+        json.dump(dict(sorted(marks.items())), f, indent=0)
+
+
+def mark_reviewed(s):
+    marks = reviewed()
+    marks[f"{s['tool']}:{s['id']}"] = s["ts"]
+    _save_reviewed(marks)
+
+
+def apply_reviewed(sessions, now):
+    """Clear Ready for review on chats with nothing new since you marked them.
+    Marks for chats that left the page more than a day ago are forgotten."""
+    marks = reviewed()
+    present = {f"{s['tool']}:{s['id']}" for s in sessions}
+    kept = {k: at for k, at in marks.items() if k in present or now - at <= RECENT}
+    if kept != marks:
+        _save_reviewed(kept)
+    for s in sessions:
+        if s["review"] and kept.get(f"{s['tool']}:{s['id']}", -1) >= s["ts"]:
+            s["review"] = ""
+
+
 def archive(s):
     """Archive a chat: with `codex archive` for Codex, on this page for the rest."""
     if s["tool"] == "codex":
@@ -103,6 +136,7 @@ def all_sessions():
         s["review"] = "" if s["waiting"] else (review_note(record) if record else finished_with_edits(s, now))
     attach_agents(sessions, children, now)
     hold_for_side_sessions(sessions, records)
+    apply_reviewed(sessions, now)
     mark_overlaps(sessions)
     claimed = {}
     for s in sessions:

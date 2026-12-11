@@ -306,6 +306,28 @@ class Archive(unittest.TestCase):
         self.assertEqual(sorted(state.hidden()), ["claude:new", "claude:old-here"])
 
 
+class Reviewed(unittest.TestCase):
+    def setUp(self):
+        old = state.REVIEWED_FILE
+        state.REVIEWED_FILE = os.path.join(TMP.name, "reviewed.json")
+        self.addCleanup(setattr, state, "REVIEWED_FILE", old)
+
+    def test_cleared_until_newer_activity(self):
+        now = time.time()
+        s = {"tool": "claude", "id": "a", "ts": now - 60, "review": "Ready"}
+        state.mark_reviewed(s)
+        state.apply_reviewed([s], now)
+        self.assertEqual(s["review"], "")
+        later = {**s, "ts": now, "review": "Ready again"}  # the agent did more
+        state.apply_reviewed([later], now)
+        self.assertEqual(later["review"], "Ready again")
+
+    def test_marks_of_chats_gone_for_a_day_are_forgotten(self):
+        state._save_reviewed({"claude:old": time.time() - state.RECENT - 60, "claude:here": 0})
+        state.apply_reviewed([{"tool": "claude", "id": "here", "ts": 1, "review": ""}], time.time())
+        self.assertEqual(list(state.reviewed()), ["claude:here"])
+
+
 class Notices(unittest.TestCase):
     def test_pull_request_alerts(self):
         pr = {"repo": "o/r", "number": 7, "title": "Fix", "checks": "failing", "review": "CHANGES_REQUESTED"}

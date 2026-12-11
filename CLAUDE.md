@@ -33,3 +33,4 @@ Dependencies run one way: `common` ← `harness`, `repos`, `github` ← `state` 
 - `gh` runs from `~`: inside a repository it takes its host from the git remote, and SSH host aliases break it. Each of the user's `gh` accounts is tried in turn.
 - Pull requests: every open PR any account authored (`gh search prs --author @me`, cached 2 min), plus PRs the chats mention; the PR tab is not limited to 24 hours.
 - `archived.json` holds chats hidden on this page (Claude Code and Antigravity have no archive command). It is git-ignored.
+- `reviewed.json` holds chats you marked Reviewed or opened from the page: "tool:id" → the chat's last activity then. Ready for review stays cleared until the chat has newer activity. Git-ignored.

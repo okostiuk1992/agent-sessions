@@ -12,7 +12,7 @@ from common import HOME, PORT, _epoch
 from harness import _title
 from repos import github_repos, main_repo, repo_state
 import state
-from state import archive, chat_version, find, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
+from state import archive, chat_version, find, mark_reviewed, open_in_app, open_in_terminal, resume_command, set_hidden, snapshot, version
 
 
 # --- Pages ----------------------------------------------------------------
@@ -52,6 +52,8 @@ def open_form(s):
     return (f"<form method=post action=/open class=open>{hidden}"
             f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
             f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
+            + (f"<button formaction=/reviewed class=alt title='Clear it from Ready for review until the agent does more"
+               f" (opening it does this too)'>Reviewed</button>" if s.get("review") else "")
             + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
                f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>Archive</button>")
             + "</form>")
@@ -445,12 +447,16 @@ class Handler(BaseHTTPRequestHandler):
             set_hidden(f"{s['tool']}:{s['id']}", False)
             snapshot(refresh=True)
             return self._send(303, "", headers=back)
-        if self.path != "/open":
+        if self.path not in ("/open", "/reviewed"):
             return self._send(404, "not found", "text/plain")
-        # Prefer the harness's own app; use Terminal when asked, or when the app cannot show this chat.
-        if form.get("where") == "terminal" or not open_in_app(s):
-            open_in_terminal(resume_command(s))
-        self._send(303, "", headers=[("Location", self.headers.get("Referer") or "/")])
+        # Opening a chat means you look at it: it counts as reviewed too.
+        mark_reviewed(s)
+        if self.path == "/open":
+            # Prefer the harness's own app; use Terminal when asked, or when the app cannot show this chat.
+            if form.get("where") == "terminal" or not open_in_app(s):
+                open_in_terminal(resume_command(s))
+        snapshot(refresh=True)
+        self._send(303, "", headers=back)
 
     def log_message(self, *args):
         pass
