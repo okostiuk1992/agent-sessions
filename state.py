@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from common import FAILED, PROBLEMS, HARNESSES, HOME, IDLE, RECENT, STALE, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
-from repos import assign_unclaimed, mark_overlaps, repo_state, unpushed_work
+from repos import assign_unclaimed, commits_today, github_repos, main_repo, mark_overlaps, repo_state, unpushed_work, worktrees
 from github import open_pull_requests, prs_today
 
 
@@ -681,3 +681,89 @@ def version():
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
            for pr, chats in _open_prs or []] if _open_prs is not None else None
     return hashlib.sha1(json.dumps([shown, prs, sorted(health_problems())], default=str).encode()).hexdigest()[:16]
+
+
+# --- Projects, Today and worktrees: what the pages show, decided here ---------
+def project_of(s):
+    """The chat's project: its folder's git repository, else the folder itself."""
+    if not s["cwd"]:
+        return "(no folder)"
+    state = repo_state(s["cwd"])
+    return main_repo(state["root"]) if state else s["cwd"].replace(HOME, "~")
+
+
+def projects_of_chat(s):
+    """Every project a chat belongs to: its folder's, and any it left unpushed work in."""
+    return {project_of(s), *(main_repo(w["root"]) for w in s["work"])}
+
+
+def work_projects(s):
+    """The projects a chat left unpushed work in."""
+    return list(dict.fromkeys(main_repo(w["root"]) for w in s["work"]))
+
+
+def rank_projects(sessions):
+    """Every project the chats belong to, newest activity first."""
+    latest = {}
+    for s in sessions:
+        for name in projects_of_chat(s):
+            latest[name] = max(latest.get(name, 0), s["ts"])
+    return sorted(latest, key=latest.get, reverse=True)
+
+
+def filter_prs(prs, project):
+    """The pull requests of one project: its repository by git remote, or a chat of it mentions them."""
+    return [(pr, chats) for pr, chats in prs if pr["repo"].lower() in github_repos(project)
+            or any(project in projects_of_chat(c) for c in chats)]
+
+
+def chats_today(sessions):
+    """The chats with activity on today's local date."""
+    day = datetime.now().strftime("%Y-%m-%d")
+    return [s for s in sessions if datetime.fromtimestamp(s["ts"]).strftime("%Y-%m-%d") == day]
+
+
+def list_worktrees(projects, sessions):
+    """(project, worktree) for each extra worktree of the projects' repositories,
+    marked "busy" when a chat works in it and "safe" to remove when idle, clean and pushed."""
+    busy = {repo_state(s["cwd"])["root"] for s in sessions if s["cwd"] and (s["active"] or s["waiting"] or s.get("turn_open")) and repo_state(s["cwd"])}
+    found = []
+    for name in projects:
+        main = os.path.expanduser(name)
+        if name.startswith("~") or name.startswith("/"):
+            for tree in worktrees(main):
+                tree = {**tree, "main": main, "busy": tree["path"] in busy}
+                tree["safe"] = not (tree["missing"] or tree["busy"] or tree["dirty"] or tree["unpushed"])
+                found.append((name, tree))
+    return found
+
+
+def summarize_today(chats, project):
+    """What happened today, per project, newest first: [(project, {chats, commits, prs, counts})]
+    and the totals. Commits are yours (marked when not pushed); pull requests yours, opened or merged."""
+    days = {}
+    for s in chats:
+        days.setdefault(project_of(s), {"chats": [], "prs": []})["chats"].append(s)
+    for pr in _prs_today:
+        home = next((p for p in days if pr["repo"].lower() in github_repos(p)), None) or (None if project else pr["repo"])
+        if home:
+            days.setdefault(home, {"chats": [], "prs": []})["prs"].append(pr)
+    totals = {"chats": 0, "commits": 0, "local": 0, "opened": 0, "merged": 0, "tokens": 0}
+    for name, day in days.items():
+        folder = os.path.expanduser(name)
+        day["commits"] = commits_today(folder) if folder.startswith("/") else []
+        day["latest"] = max([s["ts"] for s in day["chats"]] + [c["at"] for c in day["commits"]], default=0)
+        day["counts"] = {"chats": len(day["chats"]), "commits": len(day["commits"]), "local": sum(not c["pushed"] for c in day["commits"]),
+                         "opened": sum(p["opened"] for p in day["prs"]), "merged": sum(p["merged"] for p in day["prs"]),
+                         "tokens": sum((s.get("tokens_today") or [0])[0] for s in day["chats"])}
+        for k, n in day["counts"].items():
+            totals[k] += n
+    return sorted(days.items(), key=lambda item: item[1]["latest"], reverse=True), totals
+
+
+def read_mac_settings():
+    return _read_json(MAC_FILE) or {}
+
+
+def read_phone_settings():
+    return _read_json(PHONE_FILE) or {}

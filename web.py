@@ -9,11 +9,11 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from common import HARNESSES, HOME, PORT, _epoch, _read_json
+from common import HARNESSES, HOME, PORT, _epoch
 from harness import _title
-from repos import commits_today, github_repos, main_repo, repo_state, worktrees
 import state
-from state import PHONE_KINDS, archive, chat_version, find, find_agent, health_problems, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, send_phone, set_hidden, snapshot, version
+from state import (PHONE_KINDS, archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
+                   project_of, projects_of_chat, rank_projects, work_projects, read_mac_settings, read_phone_settings, summarize_today, mark_reviewed, open_in_app, open_in_terminal, recent, mac_alert, resume_command, save_mac_settings, save_phone_settings, send_phone, set_hidden, snapshot, version)
 
 
 # --- Pages ----------------------------------------------------------------
@@ -172,14 +172,6 @@ def project_html(p, parent=True):
             f"<b class=pname>{html.escape(_labels.get(p) or os.path.basename(p) or p)}</b>{folder}")
 
 
-def project_of(s):
-    """The chat's project: its folder's git repository, else the folder itself."""
-    if not s["cwd"]:
-        return "(no folder)"
-    state = repo_state(s["cwd"])
-    return main_repo(state["root"]) if state else s["cwd"].replace(HOME, "~")
-
-
 def _project_section(key, name, count, table):
     """A project's collapsible heading over its table."""
     return (f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
@@ -240,11 +232,6 @@ def _pr_table(prs):
                    for p, rows in groups.items())
 
 
-def projects_of_chat(s):
-    """Every project a chat belongs to: its folder's, and any it left unpushed work in."""
-    return {project_of(s), *(main_repo(w["root"]) for w in s["work"])}
-
-
 def by_project(s):
     return [project_of(s)]
 
@@ -255,28 +242,13 @@ LISTS = {
     "waiting": ("Waiting", lambda s: s["waiting"], by_project, "No chat is waiting for you."),
     "review": ("Ready for review", lambda s: s["review"], by_project,
                "No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at."),
-    "work": ("Not pushed", lambda s: s["work"], lambda s: list(dict.fromkeys(main_repo(w["root"]) for w in s["work"])),
+    "work": ("Not pushed", lambda s: s["work"], work_projects,
              "No chat has uncommitted or unpushed work."),
 }
 
 
 EMPTY_FILTERED = {"today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
                   "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
-
-
-def _worktree_list(projects, sessions):
-    """(project, worktree) for each extra worktree of the projects' repositories,
-    marked "busy" when a chat works in it and "safe" to remove when idle, clean and pushed."""
-    busy = {repo_state(s["cwd"])["root"] for s in sessions if s["cwd"] and (s["active"] or s["waiting"] or s.get("turn_open")) and repo_state(s["cwd"])}
-    found = []
-    for name in projects:
-        main = os.path.expanduser(name)
-        if name.startswith("~") or name.startswith("/"):
-            for tree in worktrees(main):
-                tree = {**tree, "main": main, "busy": tree["path"] in busy}
-                tree["safe"] = not (tree["missing"] or tree["busy"] or tree["dirty"] or tree["unpushed"])
-                found.append((name, tree))
-    return found
 
 
 def _worktrees_html(trees):
@@ -307,38 +279,20 @@ def _worktrees_html(trees):
 
 
 def _today_html(chats, project):
-    """What happened today, per project: the chats, your commits (marked
-    when not pushed), your pull requests opened or merged, and tokens."""
-    days = {}
-    for s in chats:
-        days.setdefault(project_of(s), {"chats": [], "prs": []})["chats"].append(s)
-    for pr in state._prs_today:  # read live: the pull request thread replaces it
-        home = next((p for p in days if pr["repo"].lower() in github_repos(p)), None) or (None if project else pr["repo"])
-        if home:
-            days.setdefault(home, {"chats": [], "prs": []})["prs"].append(pr)
-    sections, totals = [], {"chats": 0, "commits": 0, "local": 0, "opened": 0, "merged": 0, "tokens": 0}
-    for name, day in days.items():
-        folder = os.path.expanduser(name)
-        day["commits"] = commits_today(folder) if folder.startswith("/") else []
-        day["tokens"] = sum((s.get("tokens_today") or [0])[0] for s in day["chats"])
-        day["latest"] = max([s["ts"] for s in day["chats"]] + [c["at"] for c in day["commits"]], default=0)
-    for name, day in sorted(days.items(), key=lambda item: item[1]["latest"], reverse=True):
-        commits, prs = day["commits"], day["prs"]
-        local = sum(not c["pushed"] for c in commits)
-        counts = {"chats": len(day["chats"]), "commits": len(commits), "local": local, "opened": sum(p["opened"] for p in prs),
-                  "merged": sum(p["merged"] for p in prs), "tokens": day["tokens"]}
-        for k, n in counts.items():
-            totals[k] += n
+    """Today per project: the chats, your commits, your pull requests, tokens (state.summarize_today)."""
+    days, totals = summarize_today(chats, project)
+    sections = []
+    for name, day in days:
         chats_html = "".join(f"<div class=day-item><span class='tag {s['tool']}'>{s['tool']}</span> <a href='/s?tool={s['tool']}&id={quote(s['id'])}'>"
                              f"{html.escape(s['prompt'] or s['title'] or '(no prompt)')}</a> <span class=muted>{datetime.fromtimestamp(s['ts']):%H:%M}</span></div>"
                              for s in sorted(day["chats"], key=lambda s: s["ts"], reverse=True))
         commits_html = "".join(f"<div class=day-item><code>{c['hash']}</code> {html.escape(c['subject'])} <span class=muted>{datetime.fromtimestamp(c['at']):%H:%M}"
-                               f"{'' if c['pushed'] else ' · not pushed'}</span></div>" for c in commits)
+                               f"{'' if c['pushed'] else ' · not pushed'}</span></div>" for c in day["commits"])
         prs_html = "".join(f"<div class=day-item><a href='{html.escape(p['url'], quote=True)}' target=_blank>#{p['number']} {html.escape(p['title'])}</a>"
-                           f"{' <span class=tag>opened</span>' if p['opened'] else ''}{' <span class=tag>merged</span>' if p['merged'] else ''}</div>" for p in prs)
+                           f"{' <span class=tag>opened</span>' if p['opened'] else ''}{' <span class=tag>merged</span>' if p['merged'] else ''}</div>" for p in day["prs"])
         body = "".join(f"<div class=day-list><h4>{label}</h4>{items}</div>" for label, items in
                        (("Chats", chats_html), ("Your commits", commits_html), ("Your pull requests", prs_html)) if items)
-        sections.append(_project_section("today", name, len(day["chats"]), f"<div class=day>{_day_summary(counts)}{body}</div>"))
+        sections.append(_project_section("today", name, len(day["chats"]), f"<div class=day>{_day_summary(day['counts'])}{body}</div>"))
     return f"<p class=day-total>{_day_summary(totals)}</p>{''.join(sections)}" if sections else ""
 
 
@@ -365,7 +319,7 @@ SETTINGS_NOTES = {"saved": ("ok", "Saved."), "mac_tested": ("ok", "Saved, and a 
 
 def settings_page(qs):
     """Settings: where each kind of alert goes (this Mac, this browser, your phone), and each channel's own options."""
-    mac, phone = _read_json(state.MAC_FILE) or {}, _read_json(state.PHONE_FILE) or {}
+    mac, phone = read_mac_settings(), read_phone_settings()
     listed = lambda config: config["kinds"] if isinstance(config.get("kinds"), list) else list(PHONE_KINDS)
     mac_kinds, phone_kinds = listed(mac), listed(phone)
     quiet = phone.get("quiet") if isinstance(phone.get("quiet"), list) and len(phone["quiet"]) == 2 else None
@@ -428,11 +382,7 @@ def settings_page(qs):
 
 def index_page(group, project=""):
     everything = snapshot()
-    latest = {}  # project -> its newest chat activity
-    for s in everything:
-        for name in projects_of_chat(s):
-            latest[name] = max(latest.get(name, 0), s["ts"])
-    all_projects = sorted(latest, key=latest.get, reverse=True)
+    all_projects = rank_projects(everything)
     _labels.update(project_labels(all_projects))
     if project not in all_projects:
         project = ""
@@ -441,18 +391,15 @@ def index_page(group, project=""):
     sessions = [s for s in everything if not s["archived"]]
     archived = [s for s in everything if s["archived"]]
     prs = state._open_prs  # read live: the pull request thread replaces it
-    prs = prs if prs is None or not project else \
-        [(pr, chats) for pr, chats in prs if pr["repo"].lower() in github_repos(project)
-         or any(project in projects_of_chat(c) for c in chats)]
+    prs = prs if prs is None or not project else filter_prs(prs, project)
     if group not in ("active", "prs", "today", "worktrees", "archived", *LISTS):
         group = "active"
-    day = datetime.now().strftime("%Y-%m-%d")
-    day_chats = [s for s in everything if datetime.fromtimestamp(s["ts"]).strftime("%Y-%m-%d") == day]
+    day_chats = chats_today(everything)
     tabs = [("active", "Active", sum(bool(s["active"] or s["waiting"] or s["stalled"]) for s in sessions))]
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     tabs.append(("today", "Today", len(day_chats)))
-    trees = _worktree_list(all_projects if not project else [project], sessions)
+    trees = list_worktrees(all_projects if not project else [project], sessions)
     if trees or group == "worktrees":
         tabs.append(("worktrees", "Worktrees", sum(t["safe"] for _, t in trees)))
     if archived or group == "archived":

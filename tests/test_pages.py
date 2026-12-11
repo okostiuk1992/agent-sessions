@@ -111,9 +111,9 @@ class Pages(unittest.TestCase):
         trees = [{"path": "/nowhere/app-wt/a", "branch": "done", "missing": False, "dirty": 0, "unpushed": 0, "at": NOW - 86400},
                  {"path": "/nowhere/app-wt/b", "branch": "wip", "missing": False, "dirty": 2, "unpushed": 1, "at": NOW},
                  {"path": "/nowhere/app-wt/c", "branch": "gone", "missing": True, "dirty": 0, "unpushed": 0, "at": 0}]
-        old = web.worktrees
-        web.worktrees = lambda main: trees if main == "/nowhere/app" else []
-        self.addCleanup(setattr, web, "worktrees", old)
+        old = state.worktrees
+        state.worktrees = lambda main: trees if main == "/nowhere/app" else []
+        self.addCleanup(setattr, state, "worktrees", old)
         page = self.tab("worktrees")
         self.assertIn("Worktrees <span class=muted>1</span>", page)
         self.assertIn("git -C /nowhere/app worktree remove /nowhere/app-wt/a", page)
