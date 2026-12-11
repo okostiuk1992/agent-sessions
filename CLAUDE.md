@@ -15,7 +15,8 @@ A local page (port 7340) for Claude Code, Codex and Antigravity chats from the l
 Dependencies run one way: `common` ← `harness`, `repos`, `github` ← `state` ← `web` ← `sessions`. Read `state._open_prs` through the module: the PR thread replaces it.
 
 - Python standard library only. External commands: `git`, `gh`, `osascript`, `open`.
-- Test: `python3 -m unittest discover tests` (`test_pages.py` renders every tab, a chat and a sub-agent on sample data and checks the HTML is balanced). Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
+- Test: `python3 -m unittest discover tests`; GitHub Actions (`.github/workflows/tests.yml`) runs them on every push. Pipe the output only after checking the exit status: `cmd | tail` hides a failure from `&&`.
+- Test detail: (`test_pages.py` renders every tab, a chat and a sub-agent on sample data and checks the HTML is balanced). Run: `python3 sessions.py` (or `sessions-start` / `sessions-stop` in `~/.local/bin`).
 - The server restarts itself (same process, `os.execv`) within a second of a change to any `*.py` file or `static/`, once the new code imports; until then the old code keeps serving. `server.log` says which.
 
 ## Where the data comes from
