@@ -1,4 +1,5 @@
 """Read the optional MemConstruct feed through a private local socket."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ from common import PROBLEMS
 from repos import main_repo, repository_root, repository_digest
 
 LIMIT = 2_000_000
-_feed = (0, None, {})
+_feed = (0, {}, {})
 
 
 def endpoints():
@@ -114,6 +115,31 @@ def metadata(sessions):
     return rows
 
 
+def bind_actions(project, path):
+    """Keep browser keys specific to the UI that returned each route."""
+    routes = {}
+
+    def bind(item, name):
+        key = item[name]
+        if not isinstance(key, str) or len(key) != 64:
+            raise ValueError("Invalid memory link.")
+        token = hashlib.sha256(os.fsencode(path) + key.encode()).hexdigest()
+        routes[token] = (path, key)
+        item[name] = token
+
+    bind(project, "overview")
+    bind(project, "sharing")
+    for task in project["links"]:
+        bind(project["links"], task)
+    for item in project["attention"]:
+        bind(item, "link")
+    for group in ("related", "review"):
+        for items in project[group].values():
+            for item in items:
+                bind(item, "link")
+    return routes
+
+
 def refresh(snapshot):
     global _feed
     paths = endpoints()
@@ -128,22 +154,29 @@ def refresh(snapshot):
     expected = {}
     for row in rows:
         expected.setdefault(row["project"], set()).add(row["key"])
+    merged, routes = {}, {}
+    # Poll every UI. The newest valid reply wins for each repository.
     for path in paths:
         try:
             projects = exchange(path, sessions=rows).get("projects")
-            if isinstance(projects, dict):
-                for digest, project in projects.items():
-                    if (digest not in expected or not isinstance(project, dict)
-                            or not isinstance(project.get("sessions"), dict)
-                            or set(project["sessions"]) != expected[digest]):
-                        raise ValueError("The session list changed.")
-                    key = next(iter(project["sessions"]))
-                    project["label"] = main_repo(folders[key])
-                _feed = (time.monotonic() + 35, path, projects)
-                return
         except (OSError, ValueError, RecursionError):
             continue
-    _feed = (0, None, {})
+        if not isinstance(projects, dict):
+            continue
+        for digest, project in projects.items():
+            if (digest in merged or digest not in expected or not isinstance(project, dict)
+                    or not isinstance(project.get("sessions"), dict)
+                    or set(project["sessions"]) != expected[digest]):
+                continue
+            try:
+                bound = bind_actions(project, path)
+            except (KeyError, TypeError, ValueError, AttributeError):
+                continue
+            key = next(iter(project["sessions"]))
+            project["label"] = main_repo(folders[key])
+            merged[digest] = project
+            routes.update(bound)
+    _feed = (time.monotonic() + 35, routes, merged)
 
 
 def projects():
@@ -166,13 +199,17 @@ def watch(snapshot):
 
 
 def open_target(key):
-    expires, path, _ = _feed
-    if not isinstance(key, str) or len(key) != 64 or expires <= time.monotonic() or path not in endpoints():
+    expires, routes, _ = _feed
+    if expires <= time.monotonic() or not isinstance(key, str) or key not in routes:
+        return False
+    path, target = routes[key]
+    if path not in endpoints():
         return False
     try:
-        return exchange(path, open=key).get("opened") is True
+        return exchange(path, open=target).get("opened") is True
     except (OSError, ValueError, RecursionError):
         return False
+
 
 def redeem(ticket):
     """Only a MemConstruct socket owned by this account can accept a browser ticket."""

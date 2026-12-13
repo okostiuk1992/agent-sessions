@@ -28,7 +28,7 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(memc.projects(), {})
 
     def test_expired_target(self):
-        with patch.object(memc, "_feed", (0, "old", {})), patch.object(memc, "exchange") as send:
+        with patch.object(memc, "_feed", (0, {}, {})), patch.object(memc, "exchange") as send:
             self.assertFalse(memc.open_target("a"*64))
             send.assert_not_called()
 
@@ -167,3 +167,35 @@ class ConnectionTests(unittest.TestCase):
             self.assertEqual(run.call_count, 2)
             logged.assert_called_once()
             self.assertNotIn("MemConstruct", PROBLEMS)
+
+    def test_multiple_uis_route_each_action_to_its_owner(self):
+        chats = [dict(tool="codex", id=name, cwd=name, status="idle") for name in ("a","b")]
+        opened = []
+        polled = []
+        paths = ["empty","new","old"]
+
+        def reply(path, **request):
+            if "open" in request:
+                opened.append((path, request["open"]))
+                return {"opened":True}
+            polled.append(path)
+            names = {"empty":[],"new":["a"],"old":["a","b"]}[path]
+            return {"projects":{n:dict(sessions={"codex:"+n:{}},overview=n*64,sharing="c"*64,
+                                       links={"task":"d"*64},review={},related={},attention=[]) for n in names}}
+
+        with (patch.object(memc,"_feed",(0,{},{})), patch.object(memc,"endpoints",return_value=paths),
+              patch.object(memc,"exchange",side_effect=reply),patch.object(memc,"main_repo",side_effect=str),
+              patch.object(memc,"repository_digest",side_effect=str)):
+            memc.refresh(lambda:chats)
+            self.assertCountEqual(polled, paths)
+            projects = memc.projects()
+            self.assertEqual(set(projects),{"a","b"})
+            stale = projects["a"]["overview"]
+            self.assertTrue(memc.open_target(stale))
+            self.assertTrue(memc.open_target(projects["b"]["links"]["task"]))
+            self.assertEqual(opened,[("new","a"*64),("old","d"*64)])
+            paths.remove("new")
+            memc.refresh(lambda:chats)
+            self.assertFalse(memc.open_target(stale))
+            self.assertTrue(memc.open_target(memc.projects()["a"]["overview"]))
+            self.assertEqual(opened[-1],("old","a"*64))
