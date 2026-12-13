@@ -479,3 +479,4 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 .proj>.session-list>.session-card.selected{box-shadow:inset 0 0 0 2px var(--link)}
 .proj>.session-list>.session-card:nth-last-child(1 of :not([hidden])){border-radius:0 0 11px 9px}
 #workspace:has(#results>.empty:not([hidden])) :is(#filters,.queue-tools,.bar,.view-notice,#review-tools,#toggle-filters,#sort-order,#density,#collapse){display:none}
+@media(min-width:681px){#filters>select{width:150px}}
