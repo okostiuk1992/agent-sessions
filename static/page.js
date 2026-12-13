@@ -82,6 +82,7 @@ function filter() {
   if (!preview.hidden && ![...results.querySelectorAll('tr:not([hidden]) .latest')].some(a => a.href === full.href)) {
     closePreview();
   }
+  if (byId('sort-order')) organizeRows();
   byId('no-results').hidden = !active || rows.some(row => !row.hidden);
   document.dispatchEvent(new Event('groupschanged'));
 }
@@ -233,7 +234,7 @@ function updateList(page) {
       window.scrollBy(0, row.getBoundingClientRect().top-top);
     }
     if (row.dataset.session === session && !focused.isConnected) {
-      row.querySelector(focused.matches('button') ? 'button' : '.latest')?.focus({preventScroll:true});
+      row.querySelector(focused.matches('.favorite') ? '.favorite' : focused.matches('button') ? '.inspect' : '.latest')?.focus({preventScroll:true});
     }
   }
   markPreview();
@@ -313,7 +314,7 @@ async function loadPreview(url, live = false) {
     article.removeAttribute('id');
     const original = article.cloneNode(true);
     if (live) {
-      if (conversation.contains(document.activeElement) && document.activeElement.matches('input,textarea,[contenteditable]') || paused()) return;
+      if (conversation.contains(document.activeElement) && document.activeElement.matches('input,textarea,[contenteditable],:focus-visible') || paused()) return;
       if (conversation.original?.isEqualNode(article)) return;
       const previous = new Map([...conversation.querySelectorAll('.turn')].map(d => [d.dataset.key,d.hasAttribute('data-before') ? d.dataset.before === 'true' : d.open]));
       for (const d of article.querySelectorAll('.turn')) {
@@ -357,8 +358,7 @@ async function quickSearch() {
   quick.value = '';
   quick.focus();
   const entries = [...byId('links').querySelectorAll('a')].map(a => ['Page',a.title,a.href]);
-  const projects = [...proj.options].filter(o => o.value !== '__more').map(o => [o.value,o.text]);
-  if (proj.querySelector('[value=__more]')) projects.push(...JSON.parse(proj.dataset.more));
+  const projects = allProjectOptions();
   for (const [path,name] of projects) entries.push(['Project',name,'/',path]);
   let note = 'Loading sessions…';
   function paint() {
@@ -533,3 +533,81 @@ function movePreview(step) {
 }
 byId('previous').onclick=()=>movePreview(-1);
 byId('next').onclick=()=>movePreview(1);
+
+const savedSet = key => new Set([].concat(stored(localStorage,key,null)||[]).filter(v=>typeof v==='string'));
+const favorites=savedSet('favorites'), pins=savedSet('pinned-projects');
+function flip(set, key, value) {
+  if (set.has(value)) set.delete(value); else set.add(value);
+  try { localStorage.setItem(key,JSON.stringify([...set])); } catch {}
+  organizeRows();
+}
+function shortcut(container, text, click) {
+  const button=document.createElement('button');
+  button.className='alt';
+  button.textContent=text;
+  button.onclick=click;
+  container.append(button);
+}
+function organizeRows() {
+  const rows=[...results.querySelectorAll('tr[data-session]')];
+  const count=list=>new Set(list.map(r=>r.dataset.session)).size;
+  byId('matches-count').textContent=count(rows.filter(r=>!r.hidden))+' of '+count(rows)+' sessions';
+  const chips=byId('chips');
+  chips.replaceChildren();
+  for(const field of fields) {
+    if(field.type==='checkbox'?!field.checked:!field.value) continue;
+    const label=field===q?q.value:field.selectedOptions?.[0]?.text||'File overlaps';
+    shortcut(chips,label+' ×',()=>{
+      if(field.type==='checkbox')field.checked=false;
+      else field.value='';
+      field.dispatchEvent(new Event(field===q?'input':'change'));
+      field.focus();
+    });
+  }
+  const shortcuts=byId('pins');
+  shortcuts.replaceChildren();
+  if(proj.value)shortcut(shortcuts,pins.has(proj.value)?'Unpin project':'Pin project',()=>flip(pins,'pinned-projects',proj.value));
+  for(const [path,name] of allProjectOptions()) {
+    if(path!==proj.value&&pins.has(path))shortcut(shortcuts,name,()=>{
+      if(![...proj.options].some(o=>o.value===path))proj.add(new Option(name,path));
+      proj.value=path;
+      proj.dispatchEvent(new Event('change'));
+    });
+  }
+  const mode=byId('sort-order').value;
+  const rank=d=>({
+    active:Number(d.state!=='active'),wait:d.state==='waiting'?Number(d.ts):Infinity,
+    tokens:-Number(d.tokens),favorite:Number(!favorites.has(d.session)),default:0
+  })[mode];
+  rows.forEach((row,index)=>{
+    row.dataset.initial??=index;
+    const button=row.querySelector('.favorite');
+    const on=favorites.has(row.dataset.session);
+    button.textContent=on?'★':'☆';
+    button.setAttribute('aria-pressed',String(on));
+    button.onclick=()=>{flip(favorites,'favorites',row.dataset.session);button.focus();};
+  });
+  for(const body of new Set(rows.map(r=>r.parentElement))) {
+    const ordered=[...body.rows].sort((a,b)=>rank(a.dataset)-rank(b.dataset)||a.dataset.initial-b.dataset.initial);
+    ordered.forEach((row,i)=>{if(body.rows[i]!==row)body.insertBefore(row,body.rows[i]);});
+  }
+}
+if(byId('sort-order')) {
+  byId('sort-order').onchange=organizeRows;
+  organizeRows();
+  document.addEventListener('keydown',event=>{
+    if(dialog.open||event.ctrlKey||event.metaKey||event.altKey||!['j','k'].includes(event.key)||
+       event.target.closest('input,textarea,select,[contenteditable],dialog'))return;
+    const step=event.key==='j'?1:-1;
+    if(!preview.hidden)return movePreview(step);
+    const links=[...results.querySelectorAll('.latest')].filter(a=>a.offsetHeight);
+    const current=links.indexOf(document.activeElement);
+    links[current<0?0:(current+step+links.length)%links.length]?.focus();
+  });
+}
+
+function allProjectOptions() {
+  const projects = [...proj.options].filter(o => o.value !== '__more').map(o => [o.value,o.text]);
+  if (proj.querySelector('[value=__more]')) projects.push(...JSON.parse(proj.dataset.more));
+  return projects;
+}

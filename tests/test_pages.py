@@ -97,6 +97,8 @@ class Pages(unittest.TestCase):
     def test_queue_filters_and_overlap_details(self) -> None:
         waiting = self.tab("waiting")
         self.assertIn("id=status aria-label=Status hidden", waiting)
+        for control in ("sort-order", "matches-count", "chips", "pins", "data-tokens="):
+            self.assertIn(control, waiting)
         self.assertIn("aria-controls=overlap-help", waiting)
         self.assertIn("aria-controls=preset-panel", waiting)
         self.assertIn("id=overlap-help class=filter-panel hidden", waiting)

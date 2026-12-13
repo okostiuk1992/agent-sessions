@@ -171,8 +171,8 @@ def _rows(sessions, in_project=False, group=""):
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         labels += _agents_html(s)
         rows.append(
-            f"<tr data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-ts='{int(s['ts'])}'>"
-            f"<td class=title><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
+            f"<tr data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-tokens='{s['tokens_today'][0]}' data-ts='{int(s['ts'])}'>"
+            f"<td class=title><button class='favorite alt' aria-label='Favorite session' aria-pressed=false>☆</button><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}<span class=memory-summary data-memory='{s['tool']}:{html.escape(s['id'])}' hidden></span></td>"
             f"<td><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
             f"<td class=muted><time {"hidden" if s["status"] == "waiting" else ""} title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
@@ -618,6 +618,10 @@ def session_filters(group: str) -> str:
 <svg viewBox="0 0 20 20" aria-hidden=true><path d="M5 3h10v14l-5-3-5 3z"></path></svg>
 Saved filters<span id=preset-count></span></button>
 </div>
+<div class=queue-tools><span id=matches-count role=status></span><span id=chips></span>
+<select id=sort-order aria-label="Sort sessions within groups"><option value=default>Default order</option>
+<option value=active>Working first</option><option value=wait>Longest wait</option><option value=tokens>Most tokens today</option>
+<option value=favorite>Favorites first</option></select><span id=pins></span></div>
 <details id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
 <summary>What counts as a file overlap?</summary><p id=overlap-text>{OVERLAP_HELP}</p>
 <p>{"Each file lists its sessions. Select Compare sessions to see them together." if group == "overlap" else "Select a session to see which files and sessions overlap."} Only edits that agents report appear here. A shared folder alone does not count.</p></details>
@@ -885,7 +889,7 @@ def session_page(s, open_turns=3, parent=None, agent=None):
     body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
-<input type=search class=turn-search aria-label="Search transcript" placeholder="Search transcript"><span class=hits role=status></span>
+<input type=search autocomplete=off class=turn-search aria-label="Search transcript" placeholder="Search transcript"><span class=hits role=status></span>
 <div class=bar data-version='{transcript_version(s) if parent else chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}</article>{COLLAPSE[1]}"""
     return page(title, body)
 

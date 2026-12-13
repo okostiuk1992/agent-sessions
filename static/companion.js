@@ -41,7 +41,7 @@
   }
   function finish(project, key, tasks, changes, slotStamp) {
     const guide = element("div", "", "finish-session");
-    guide.append(element("h3", "Finish session"));
+    guide.append(element("h3", "Finish session · optional checklist"));
     const steps = element("ol", "");
     const step = (label, ...controls) => {
       const row = element("li", "");

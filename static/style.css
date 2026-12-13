@@ -373,3 +373,10 @@ main:has(.settings){max-width:950px;padding-top:0}
 .turn-search{width:100%;margin:12px 0}
 #conversation .actions{position:sticky;top:var(--preview-offset,60px);background:var(--panel);padding-block:6px}
 #conversation .turn[hidden],.turn-search[hidden]{display:none}
+
+.queue-tools,#chips,#pins{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.queue-tools{margin:8px 0 14px;color:var(--muted);font-size:13px}
+.queue-tools button,.queue-tools select{font-size:13px;padding:5px 8px;max-width:100%;overflow-wrap:anywhere}
+#sort-order{margin-left:auto}
+.title .favorite{float:right;padding:2px 6px;font-size:17px;border:none}
+.title .favorite[aria-pressed=true]{color:var(--accent)}
