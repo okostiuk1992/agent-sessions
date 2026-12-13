@@ -122,6 +122,7 @@ def _rows(sessions, in_project=False, group=""):
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
         when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
         search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
+        models = html.escape(json.dumps(s["models"]), quote=True)
         first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
         dot = "<span class=live title='Active now'></span>" if s["status"] == "active" else ""
         # How long it has waited: the page's script counts from its last activity and keeps it current.
@@ -148,7 +149,7 @@ def _rows(sessions, in_project=False, group=""):
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         labels += _agents_html(s)
         rows.append(
-            f"<tr data-search='{search}' data-session='{s['tool']}:{html.escape(s['id'])}' data-ts='{int(s['ts'])}'>"
+            f"<tr data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-ts='{int(s['ts'])}'>"
             f"<td class=title><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
@@ -470,6 +471,23 @@ def overview_html(sessions, tabs, day_chats, project):
 <div class=section-title><h2>Working now</h2><a href='/?g=working'>View all ({len(working)})</a></div>{recent}"""
 
 
+SEARCH = """<dialog id=search-dialog aria-label="Quick search"><div class=section-title><h2>Quick search</h2>
+<button class=alt id=cancel-search>Close</button></div><input type=search id=quick aria-label="Find sessions, pages or projects"
+placeholder="Find sessions, pages or projects"><p class=muted role=status id=quick-info></p><div id=matches></div></dialog>"""
+
+FILTERS = """<div id=filters>
+<select id=agent aria-label=Agent><option value="">All agents</option></select>
+<select id=model aria-label=Model><option value="">All models</option></select>
+<select id=status aria-label=Status><option value="">All statuses</option></select>
+<select id=hours aria-label="Last activity"><option value="">Last 24 hours</option>
+<option value=1>Last hour</option><option value=6>Last 6 hours</option><option value=12>Last 12 hours</option></select>
+<label><input id=overlap type=checkbox> File overlaps</label>
+<details id=presets><summary>Saved filters</summary><div id=saved></div>
+<input id=name type=text aria-label="Filter name" placeholder="Filter name" maxlength=50>
+<button id=save>Save filter</button><p class=muted id=save-info role=status>Saved searches include the search text in this browser.</p></details>
+</div>"""
+
+
 def index_page(group, project=""):
     everything = snapshot()
     all_projects = rank_projects(everything)
@@ -539,15 +557,16 @@ def index_page(group, project=""):
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
                      f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
-<span id=live role=status>Live</span>{picker}{THEME}</header>
+<button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
 <div class=bar><input {"hidden" if group in ("overview", "today", "worktrees") else ""} type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
+{FILTERS if group in (*LISTS, "active", "archived") else ""}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
 <button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
-<script>{JS}</script>{COLLAPSE[1]}"""
+{SEARCH}<script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
 
 

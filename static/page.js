@@ -39,22 +39,103 @@ function restoreGroups() {
 }
 restoreGroups();
 results.addEventListener('toggle', e => {
-  if (!e.target.matches('details[data-key]') || q.value) return;
+  if (!e.target.matches('details[data-key]') || activeFilters()) return;
   saved[e.target.dataset.key] = e.target.open;
   sessionStorage.setItem(key, JSON.stringify(saved));
 }, true);
+const fields = [q, ...document.querySelectorAll('#filters select,#overlap')];
+const activeFilters = () => fields.some(f => f.type === 'checkbox' ? f.checked : f.value);
+function options(id, values, names = {}) {
+  const select = byId(id), current = select.value;
+  const items = new Set(values);
+  if (current) items.add(current);
+  select.length = 1;
+  for (const item of [...items].sort()) select.add(new Option(Object.hasOwn(names,item) ? names[item] : item,item));
+  select.value = current;
+}
+function updateFilters() {
+  if (!byId('filters')) return;
+  const rows = [...results.querySelectorAll('[data-session]')];
+  options('agent',rows.map(r => r.dataset.agent),{claude:'Claude Code',codex:'Codex',agy:'Antigravity'});
+  options('model',rows.flatMap(r => JSON.parse(r.dataset.models)));
+  options('status',rows.map(r => r.dataset.state),{review:'Ready for review',idle:'Idle',active:'Working',stalled:'Stalled',waiting:'Waiting'});
+}
 function filter() {
   const term = q.value.trim().toLowerCase();
   const rows = [...results.querySelectorAll('[data-search]')];
-  for (const row of rows) row.hidden = !row.dataset.search.includes(term);
-  for (const d of groups()) {
-    d.hidden = !!term && !d.querySelector('[data-search]:not([hidden])');
-    if (term && !d.hidden) d.open = true;
+  const active = activeFilters();
+  for (const row of rows) {
+    const data = row.dataset;
+    row.hidden = !data.search.includes(term);
+    if (!data.session || !byId('filters')) continue;
+    row.hidden ||= !!((byId('agent').value && data.agent !== byId('agent').value) ||
+      (byId('model').value && !JSON.parse(data.models).includes(byId('model').value)) ||
+      (byId('status').value && data.state !== byId('status').value) ||
+      (byId('hours').value && Date.now()/1000-data.ts > Number(byId('hours').value)*3600) ||
+      (byId('overlap').checked && data.overlap !== '1'));
   }
-  byId('no-results').hidden = !term || rows.some(row => !row.hidden);
+  for (const d of groups()) {
+    d.hidden = !!active && !d.querySelector('[data-search]:not([hidden])');
+    if (active && !d.hidden) d.open = true;
+  }
+  byId('no-results').hidden = !active || rows.some(row => !row.hidden);
+  document.dispatchEvent(new Event('groupschanged'));
 }
-q.oninput = filter;
-byId('clear').onclick = () => { q.value = ''; filter(); q.focus(); };
+function applyFields(values) {
+  for (const f of fields) {
+    const value = values[f.id] || '';
+    if (f.type === 'checkbox') f.checked = value === '1';
+    else {
+      if (f.matches('select') && ![...f.options].some(o => o.value === value)) f.add(new Option(value,value));
+      f.value = value;
+    }
+  }
+  restoreGroups();
+  filter();
+}
+updateFilters();
+for (const field of fields) field.oninput = () => {
+  if (!activeFilters()) restoreGroups();
+  filter();
+};
+byId('clear').onclick = () => { applyFields({}); q.focus(); };
+if (byId('filters')) {
+  const storageKey = 'filters:'+proj.value;
+  const entries = stored(localStorage,storageKey,[]);
+  const presets = Array.isArray(entries) ? entries.filter(e => typeof e?.label === 'string' &&
+    fields.every(f => typeof e[f.id] === 'string')) : [];
+  function showPresets() {
+    byId('saved').replaceChildren();
+    for (const entry of presets) {
+      const row = document.createElement('div'), apply = document.createElement('button'), remove = document.createElement('button');
+      apply.textContent = entry.label;
+      apply.onclick = () => { applyFields(entry); byId('presets').open = false; };
+      remove.className = 'alt';
+      remove.textContent = 'Remove';
+      remove.onclick = () => { presets.splice(presets.indexOf(entry),1); savePresets(); };
+      row.append(apply,remove);
+      byId('saved').append(row);
+    }
+  }
+  function savePresets() {
+    localStorage.setItem(storageKey,JSON.stringify(presets));
+    showPresets();
+  }
+  byId('save').onclick = () => {
+    const label = byId('name').value.trim();
+    if (!label || presets.some(entry => entry.label === label)) {
+      byId('save-info').textContent = 'Enter a unique name.';
+      return;
+    }
+    const entry = {label};
+    for (const f of fields) entry[f.id] = f.type === 'checkbox' ? String(Number(f.checked)) : f.value;
+    presets.push(entry);
+    savePresets();
+    byId('name').value = '';
+    byId('save-info').textContent = 'Saved in this browser for this project selection.';
+  };
+  showPresets();
+}
 document.addEventListener('click', event => {
   for (const menu of document.querySelectorAll('.more[open]')) {
     if (!menu.contains(event.target)) menu.open = false;
@@ -105,6 +186,7 @@ function updateList(page) {
     proj.dataset.more = picker.dataset.more;
     proj.replaceChildren(...picker.childNodes);
   }
+  updateFilters();
   restoreGroups();
   filter();
   tick();
@@ -204,3 +286,61 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !preview.hidden && !document.querySelector('dialog[open]')) closePreview();
 });
 markPreview();
+
+const dialog = byId('search-dialog'), quick = byId('quick'), matches = byId('matches');
+async function quickSearch() {
+  if (dialog.open) return;
+  dialog.showModal();
+  quick.value = '';
+  quick.focus();
+  const entries = [...byId('links').querySelectorAll('a')].map(a => ['Page',a.title,a.href]);
+  const projects = [...proj.options].filter(o => o.value !== '__more').map(o => [o.value,o.text]);
+  if (proj.querySelector('[value=__more]')) projects.push(...JSON.parse(proj.dataset.more));
+  for (const [path,name] of projects) entries.push(['Project',name,'/',path]);
+  let note = 'Loading sessions…';
+  function paint() {
+    const term = quick.value.toLowerCase().trim();
+    const found = entries.filter(([kind,title,,tags]) => [kind,title,tags].some(t => t?.toLowerCase().includes(term)));
+    byId('quick-info').textContent = note+' · '+found.length+' matches'+(found.length > 50 ? ' · Showing 50' : '');
+    matches.replaceChildren();
+    for (const [kind,title,url,tags] of found.slice(0,50)) {
+      const a = document.createElement('a'), label = document.createElement('small');
+      a.href = url;
+      label.textContent = kind;
+      a.append(label,title);
+      a.onclick = () => {
+        if (kind === 'Project') document.cookie = 'project='+encodeURIComponent(tags)+';path=/;max-age=31536000;samesite=strict';
+        dialog.close();
+      };
+      matches.append(a);
+    }
+  }
+  quick.oninput = paint;
+  paint();
+  try {
+    const page = parsePage(await readPage('/?g=all'));
+    for (const row of page.querySelectorAll('[data-session]')) {
+      const link = row.querySelector('.latest');
+      entries.push([row.dataset.agent,link.textContent,link.href,row.dataset.search]);
+    }
+    note = 'Sessions in '+proj.selectedOptions[0].text;
+  } catch { note = 'Could not load sessions'; }
+  if (quick.oninput === paint) paint();
+}
+byId('search-button').onclick = quickSearch;
+byId('cancel-search').onclick = () => dialog.close();
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    quickSearch();
+    return;
+  }
+  if (dialog.open && e.key === 'Enter' && e.target === quick) matches.firstChild?.click();
+  if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
+  if (!dialog.open && !e.target.matches('body,.latest,#q')) return;
+  const links = [...document.querySelectorAll(dialog.open ? '#matches a' : '#results .latest')].filter(a => a.offsetHeight);
+  if (!links.length) return;
+  e.preventDefault();
+  const i = links.indexOf(e.target);
+  links[i < 0 ? 0 : (i+links.length+(e.key === 'ArrowDown' ? 1 : -1))%links.length].focus();
+});
