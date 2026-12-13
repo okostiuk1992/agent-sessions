@@ -39,6 +39,15 @@ def _text(content):
     return "\n".join(parts)
 
 
+def _prompt_text(content):
+    """Text of a Claude Code user message without the <system-reminder> blocks
+    the app puts beside your words (in a forked chat, for example)."""
+    if isinstance(content, list):
+        content = [b for b in content if not (isinstance(b, dict) and str(b.get("text", "")).strip().startswith("<system-reminder>")
+                                              and b["text"].strip().endswith("</system-reminder>"))]
+    return _text(content)
+
+
 def _is_prompt(text):
     t = text.strip()
     return bool(t) and not t.startswith(("<", "# AGENTS.md instructions"))
@@ -200,10 +209,10 @@ def parse_claude(path, sidechain=False):
         if d.get("type") == "user" and "<task-notification>" in _text(m.get("content")):  # a background command ended
             for call in TASK_CALL.findall(_text(m.get("content"))):
                 s["background_reviews"].pop(call, None)
-        if d.get("type") == "user" and _is_prompt(_text(m.get("content"))):
+        if d.get("type") == "user" and _is_prompt(_prompt_text(m.get("content"))):
             # Text the app adds as if you wrote it (hook feedback, skills, other sessions' messages, summaries) is a note.
             role = "note" if d.get("isMeta") or d.get("isCompactSummary") else "user"
-            s["messages"].append((role, _plain(_text(m["content"])), d.get("timestamp", "")))
+            s["messages"].append((role, _plain(_prompt_text(m["content"])), d.get("timestamp", "")))
             s["ask"] = ""  # you answered
             s["turn_open"] = True
         elif d.get("type") == "assistant":
