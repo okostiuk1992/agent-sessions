@@ -6,7 +6,7 @@ import socket
 import stat
 import time
 
-from repos import main_repo, repository_digest
+from repos import main_repo, repo_state, repository_digest
 
 LIMIT = 2_000_000
 _feed = (0, None, {})
@@ -48,6 +48,25 @@ def exchange(path, **request):
     return result
 
 
+def overlaps(session):
+    if not session.get("overlap"):
+        return []
+    repo = repo_state(session["cwd"])
+    if not repo:
+        return []
+    paths = set()
+    for item in session["overlap"].values():
+        for name in item["files"]:
+            full = os.path.normpath(os.path.expanduser(name))
+            if not full.startswith(repo["root"] + os.sep):
+                continue
+            owner = repo_state(os.path.dirname(full))
+            relative = os.path.relpath(full, repo["root"])
+            if owner and owner["root"] == repo["root"] and len(relative) <= 512:
+                paths.add(relative)
+    return sorted(paths)[:30]
+
+
 def metadata(sessions):
     digests = {}
     rows = []
@@ -57,7 +76,7 @@ def metadata(sessions):
             digests[cwd] = repository_digest(cwd)
         if digests[cwd]:
             rows.append({"project": digests[cwd], "key": session["tool"] + ":" + session["id"],
-                         "status": "archived" if session.get("archived") else session["status"]})
+                         "files": overlaps(session), "status": "archived" if session.get("archived") else session["status"]})
         for agent in session.get("agents", []):
             child = agent["session"]
             if not child and not agent["log"]:

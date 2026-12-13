@@ -34,9 +34,21 @@
   function session(project, key, compact) {
     const tasks = project.tasks[key] || [];
     const stats = project.indicators[key];
-    if (compact) return stats ? [summary(stats)] : [];
+    const related = project.related?.[key] || [];
+    if (compact) {
+      const nodes = stats ? [summary(stats)] : [];
+      if (related.length) nodes.push(element("span", " · " + related.length + " related to file overlaps", "muted"));
+      return nodes;
+    }
+    const suggestions = related.map(item => {
+      const row = element("div", "", "memory-line");
+      row.append(element("code", item.path), element("span", "Matched domain " + item.domain, "muted"),
+        action("#" + item.id + " · " + item.claim, item.link));
+      return row;
+    });
     return [element("strong", "MemConstruct"), ...(stats ? [summary(stats)] : []), action("Project overview", project.overview),
-      ...tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task]))];
+      ...tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task])),
+      ...(suggestions.length ? [element("strong", "Verified memories for overlapping files", "memory-line"), ...suggestions] : [])];
   }
   function scoped() {
     const filter = document.getElementById("proj")?.value;

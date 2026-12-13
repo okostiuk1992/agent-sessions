@@ -20,7 +20,7 @@ class ConnectionTests(unittest.TestCase):
     def test_metadata(self):
         with patch.object(memc, "repository_digest", return_value="digest"):
             rows = memc.metadata([dict(cwd="/tmp", tool="codex", id="sid", status="waiting", prompt="secret")])
-        self.assertEqual(rows, [{"project":"digest", "key":"codex:sid", "status":"waiting"}])
+        self.assertEqual(rows, [{"project":"digest", "key":"codex:sid", "status":"waiting", "files":[]}])
 
     def test_absent(self):
         with patch.object(memc, "endpoints", return_value=[]):
@@ -37,3 +37,8 @@ class ConnectionTests(unittest.TestCase):
         with patch.object(memc, "repository_digest", side_effect=lambda path: path):
             rows = memc.metadata([dict(cwd="/parent", tool="claude", id="sid", status="active", agents=[agent])])
         self.assertEqual(rows[1], dict(key="codex:child", project="/child", status="idle", parent="claude:sid"))
+
+    def test_relative_overlaps(self):
+        session = dict(cwd="/app", overlap={"a": {"files": ["/app/b.py", "/another/secret", "/app/../x"]}})
+        with patch.object(memc, "repo_state", return_value={"root": "/app"}):
+            self.assertEqual(memc.overlaps(session), ["b.py"])
