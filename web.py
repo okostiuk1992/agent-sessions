@@ -125,7 +125,8 @@ def _rows(sessions, in_project=False, group=""):
     for s in sessions:
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
         when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
-        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"]]).lower(), quote=True)
+        paths = sorted({path for item in s["overlap"].values() for path in item["files"]})
+        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"], *paths]).lower(), quote=True)
         models = html.escape(json.dumps(s["models"]), quote=True)
         first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
         dot = "<span class=live title='Active now'></span>" if s["status"] == "active" else ""
@@ -141,11 +142,11 @@ def _rows(sessions, in_project=False, group=""):
                     if s["status"] == "waiting" and s["question"] else "")
         labels = "".join(_work_badge(w) for w in s["work"])
         if s["overlap"]:
-            files = {f for o in s["overlap"].values() for f in o["files"]}
-            names = ", ".join(o["title"][:40] for o in s["overlap"].values())
+            names = ", ".join(o["title"] for o in s["overlap"].values())
             hover = "\n".join(f"{o['title']}: {f}" for o in s["overlap"].values() for f in o["files"])
             labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
-                       f"{len(files)} file{'s' if len(files) != 1 else ''} also edited by {html.escape(names)}</span>")
+                       f"{len(paths)} file{'s' if len(paths) != 1 else ''} also edited by {html.escape(names)}</span>")
+            labels += "".join(f"<div class='files shared-file'><code>{html.escape(path)}</code></div>" for path in paths)
         if s["shared"]:
             names = ", ".join(c["prompt"][:40] for c in s["shared"])
             labels += (f"<span class=shared title='Agents in one folder can overwrite each other&#39;s changes. Give one its own git worktree.'>"
@@ -259,7 +260,7 @@ def by_project(s):
 LISTS = {
     "stalled": ("Stalled", lambda s: s["status"] == "stalled", by_project, "No stalled sessions."),
     "working": ("Working", lambda s: s["status"] == "active", by_project, "No agents are working."),
-    "overlap": ("File overlaps", lambda s: s["overlap"], by_project, "No sessions edited the same unpushed files."),
+    "overlap": ("File overlaps", lambda s: s["overlap"], by_project, "No sessions edited the same files with outstanding changes."),
     "all": ("All", lambda s: True, None, "No chats in the last 24 hours."),
     "waiting": ("Waiting", lambda s: s["status"] == "waiting", by_project, "No chat is waiting for you."),
     "review": ("Ready for review", lambda s: s["status"] == "review", by_project,
@@ -539,17 +540,37 @@ SEARCH = """<dialog id=search-dialog aria-label="Quick search"><div class=sectio
 <button class=alt id=cancel-search>Close</button></div><input type=search id=quick aria-label="Find sessions, pages or projects"
 placeholder="Find sessions, pages or projects"><p class=muted role=status id=quick-info></p><div id=matches></div></dialog>"""
 
-FILTERS = """<div id=filters>
+OVERLAP_HELP = """Two or more sessions edited a file that still has uncommitted or unpushed changes.
+They may have edited different lines, so an overlap does not confirm a Git conflict."""
+
+
+def session_filters(group: str) -> str:
+    status = " hidden" if group in ("waiting", "stalled", "working", "review") else ""
+    overlap = " hidden" if group in ("archived", "overlap") else ""
+    return f"""<div id=filters>
 <select id=agent aria-label=Agent><option value="">All agents</option></select>
 <select id=model aria-label=Model><option value="">All models</option></select>
-<select id=status aria-label=Status><option value="">All statuses</option></select>
+<select id=status aria-label=Status{status}><option value="">All statuses</option></select>
 <select id=hours aria-label="Last activity"><option value="">Last 24 hours</option>
 <option value=1>Last hour</option><option value=6>Last 6 hours</option><option value=12>Last 12 hours</option></select>
-<label><input id=overlap type=checkbox> File overlaps</label>
-<details id=presets><summary>Saved filters</summary><div id=saved></div>
-<input id=name type=text aria-label="Filter name" placeholder="Filter name" maxlength=50>
-<button id=save>Save filter</button><p class=muted id=save-info role=status>Saved searches include the search text in this browser.</p></details>
-</div>"""
+<div class=overlap-filter{overlap}>
+<label><input id=overlap type=checkbox aria-describedby=overlap-text> File overlaps</label>
+<button id=explain type=button aria-label="What are file overlaps?" aria-expanded=false aria-controls=overlap-help>
+<svg viewBox="0 0 20 20" aria-hidden=true><circle cx="10" cy="10" r="8"></circle><path d="M10 9v5m0-8v.3"></path></svg></button></div>
+<button id=reset-filters class=alt hidden>Reset</button>
+<button id=presets aria-expanded=false aria-controls=preset-panel>
+<svg viewBox="0 0 20 20" aria-hidden=true><path d="M5 3h10v14l-5-3-5 3z"></path></svg>
+Saved filters<span id=preset-count></span></button>
+</div>
+<section id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
+<h2>What counts as a file overlap?</h2><p id=overlap-text>{OVERLAP_HELP}</p>
+<p>Select a session to see which files and sessions overlap. Only edits that agents report appear here.</p></section>
+<section id=preset-panel class=filter-panel hidden aria-label="Saved filters">
+<div id=saved></div>
+<form id=save-form><label for=name>Save current filters</label><input id=name type=text placeholder="Filter name" maxlength=50 autocomplete=off required>
+<button id=save>Save filter</button></form>
+<p class=muted>This browser saves the search text and filters for the current project selection.</p>
+<p id=save-info role=status></p></section>"""
 
 
 def git_filter(group):
@@ -636,7 +657,7 @@ def index_page(group, project=""):
     # A source the page cannot read: say so, rather than silently showing less.
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
                      f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
-    placeholder = {"activity": "Search activity", "prs": "Search repositories, branches or titles", "failed": "Search pull requests",
+    placeholder = {"activity": "Search activity", "overlap": "Search file paths, prompts or projects", "prs": "Search repositories, branches or titles", "failed": "Search pull requests",
                    "worktrees": "Search branches and paths"}.get(group, "Search prompts, projects, models")
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
@@ -644,7 +665,7 @@ def index_page(group, project=""):
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{"All sessions" if group == "all" else heading}</h1>
 <div class=bar><input {"hidden" if group in ("overview", "today", "usage") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>
-{FILTERS if group in (*LISTS, "active", "archived") else ""}
+{session_filters(group) if group in (*LISTS, "active", "archived") else ""}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
 <button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>

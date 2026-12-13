@@ -91,6 +91,24 @@ class Pages(unittest.TestCase):
         self.assertIn("No sessions edited", self.tab("overlap"))
         self.assertNotIn("asks one", self.tab("working"))
 
+    def test_queue_filters_and_overlap_details(self) -> None:
+        waiting = self.tab("waiting")
+        self.assertIn("id=status aria-label=Status hidden", waiting)
+        self.assertIn("aria-controls=overlap-help", waiting)
+        self.assertIn("aria-controls=preset-panel", waiting)
+        self.assertIn("id=overlap-help class=filter-panel hidden", waiting)
+        self.assertIn("class=overlap-filter hidden", self.tab("archived"))
+        state._snapshot[0]["overlap"] = {
+            "claude:r": {"title": "Check the UI", "files": ["~/App/A&B.py"]},
+            "codex:x": {"title": "Add tests", "files": ["~/App/A&B.py"]},
+        }
+        page = self.tab("overlap")
+        self.assertIn("id=overlap-help class=filter-panel>", page)
+        self.assertIn("does not confirm a Git conflict", page)
+        self.assertIn("1 file also edited by Check the UI, Add tests", page)
+        self.assertIn("~/app/a&amp;b.py", page)
+        self.assertEqual(page.count("<code>~/App/A&amp;B.py</code>"), 1)
+
     def test_tokens_today_per_chat_and_harness(self):
         page = self.tab("all")
         self.assertIn("2.5M tokens today", page)

@@ -58,6 +58,10 @@ function filter() {
   const term = q.value.trim().toLowerCase();
   const rows = [...results.querySelectorAll('[data-search]')];
   const active = activeFilters();
+  if (byId('reset-filters')) {
+    byId('reset-filters').hidden = !active;
+    byId('clear').hidden = true;
+  }
   for (const row of rows) {
     const data = row.dataset;
     row.hidden = !data.search.includes(term);
@@ -79,7 +83,7 @@ function filter() {
 }
 function applyFields(values) {
   for (const f of fields) {
-    const value = values[f.id] || '';
+    const value = f.closest('[hidden]') ? '' : values[f.id] || '';
     if (f.type === 'checkbox') f.checked = value === '1';
     else {
       if (f.matches('select') && ![...f.options].some(o => o.value === value)) f.add(new Option(value,value));
@@ -96,19 +100,44 @@ for (const field of fields) field.addEventListener(field === q ? 'input' : 'chan
 });
 byId('clear').onclick = () => { applyFields({}); q.focus(); };
 if (byId('filters')) {
+  const toggles = [byId('presets'), byId('explain')];
+  function disclose(button, open) {
+    button.setAttribute('aria-expanded', open);
+    byId(button.getAttribute('aria-controls')).hidden = !open;
+  }
+  for (const button of toggles) {
+    button.onclick = () => {
+      const open = button.getAttribute('aria-expanded') !== 'true';
+      for (const other of toggles) {
+        if (other !== button && !other.closest('[hidden]')) disclose(other, false);
+      }
+      disclose(button, open);
+    };
+  }
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || document.querySelector('dialog[open],.more[open]')) return;
+    const button = toggles.find(b => b.getAttribute('aria-expanded') === 'true');
+    if (!button) return;
+    event.stopImmediatePropagation();
+    disclose(button, false);
+    button.focus();
+  });
+  byId('reset-filters').onclick = byId('clear').onclick;
   const storageKey = 'filters:'+proj.value;
   const entries = stored(localStorage,storageKey,[]);
   const presets = Array.isArray(entries) ? entries.filter(e => typeof e?.label === 'string' &&
     fields.every(f => typeof e[f.id] === 'string')) : [];
   function showPresets() {
+    byId('preset-count').textContent = presets.length || '';
     byId('saved').replaceChildren();
     for (const entry of presets) {
       const row = document.createElement('div'), apply = document.createElement('button'), remove = document.createElement('button');
       apply.textContent = entry.label;
-      apply.onclick = () => { applyFields(entry); byId('presets').open = false; };
+      apply.onclick = () => { applyFields(entry); disclose(byId('presets'),false); byId('presets').focus(); };
       remove.className = 'alt';
       remove.textContent = 'Remove';
-      remove.onclick = () => { presets.splice(presets.indexOf(entry),1); savePresets(); };
+      remove.setAttribute('aria-label', 'Remove '+entry.label);
+      remove.onclick = () => { presets.splice(presets.indexOf(entry),1); savePresets(); byId('save-info').textContent = 'Filter removed.'; };
       row.append(apply,remove);
       byId('saved').append(row);
     }
@@ -117,7 +146,9 @@ if (byId('filters')) {
     localStorage.setItem(storageKey,JSON.stringify(presets));
     showPresets();
   }
-  byId('save').onclick = () => {
+  byId('name').oninput = () => { byId('save-info').textContent = ''; };
+  byId('save-form').onsubmit = event => {
+    event.preventDefault();
     const label = byId('name').value.trim();
     if (!label || presets.some(entry => entry.label === label)) {
       byId('save-info').textContent = 'Enter a unique name.';
@@ -128,7 +159,7 @@ if (byId('filters')) {
     presets.push(entry);
     savePresets();
     byId('name').value = '';
-    byId('save-info').textContent = 'Saved in this browser for this project selection.';
+    byId('save-info').textContent = 'Filter saved.';
   };
   showPresets();
 }
