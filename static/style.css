@@ -363,3 +363,13 @@ main:has(.settings){max-width:950px;padding-top:0}
 .file-group>summary,#overlap-help>summary{cursor:pointer;color:var(--link)}
 .comparison:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin-top:12px}
 .comparison section{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px}
+
+.preview-head,.pane-nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.preview-head{padding:10px}
+.pane-nav{margin:12px 0}
+.pane-nav button[aria-pressed=true]{background:var(--tint);color:var(--link)}
+#conversation article:not([data-pane=Memory])>.memory-slot,#conversation article:not([data-pane=Memory])>.unlinked,.memory-slot:not([hidden])+.unlinked,#conversation article:has(.memory-slot:not([hidden]))>.unlinked{display:none}
+
+.turn-search{width:100%;margin:12px 0}
+#conversation .actions{position:sticky;top:var(--preview-offset,60px);background:var(--panel);padding-block:6px}
+#conversation .turn[hidden],.turn-search[hidden]{display:none}

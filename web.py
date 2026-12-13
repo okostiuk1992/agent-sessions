@@ -55,7 +55,7 @@ with open(os.path.join(STATIC, "collapse.js")) as _f:
 
 
 def page(title, body):
-    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title>{STORED_JS}<script>document.documentElement.dataset.theme=stored(localStorage,'theme','system')</script><style>{CSS}</style></head><body><main>{body}</main>{NOTIFY_JS}{COMPANION_JS}</body></html>"
+    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title>{STORED_JS}<script>document.documentElement.dataset.theme=stored(localStorage,'theme','system')</script><style>{CSS}</style></head><body><main>{body}</main>{NOTIFY_JS}{COMPANION_JS}{CHAT_JS}</body></html>"
 
 
 ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on this page (Claude Code has no archive command)",
@@ -609,7 +609,7 @@ Saved filters<span id=preset-count></span></button>
 </div>
 <details id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
 <summary>What counts as a file overlap?</summary><p id=overlap-text>{OVERLAP_HELP}</p>
-<p>Select a session to see which files and sessions overlap. Only edits that agents report appear here. A shared folder alone does not count.</p></details>
+<p>{"Each file lists its sessions. Select Compare sessions to see them together." if group == "overlap" else "Select a session to see which files and sessions overlap."} Only edits that agents report appear here. A shared folder alone does not count.</p></details>
 <section id=preset-panel class=filter-panel hidden aria-label="Saved filters">
 <div id=saved></div>
 <form id=save-form><label for=name>Save current filters</label><input id=name type=text placeholder="Filter name" maxlength=50 autocomplete=off required>
@@ -719,7 +719,7 @@ def index_page(group, project=""):
 {session_filters(group) if group in (*LISTS, "active", "archived") else ""}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
-<button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
+<button id=previous class=alt>Previous</button><button id=next class=alt>Next</button><button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
 {SEARCH}{THEME_JS}<script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
 
@@ -827,7 +827,7 @@ def session_context(s):
     if s["status"] == "waiting":
         parts.append(f"<p class=wait>{html.escape(s['question'] or s['detail'])}</p>")
     if s["agents"]:
-        parts.append(f"<details open><summary>Subagents ({len(s['agents'])})</summary>{_agents_html(s, len(s['agents']))}</details>")
+        parts.append(f"<details class=subagents open><summary>Subagents ({len(s['agents'])})</summary>{_agents_html(s, len(s['agents']))}</details>")
     for work in s["work"]:
         files = "".join(f"<li>{label} · <code>{html.escape(path)}</code></li>"
                         for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed")) for path in work[key])
@@ -864,7 +864,7 @@ def session_page(s, open_turns=3, parent=None, agent=None):
     else:
         title = s["title"] or "(no prompt)"
         top = "<p><a href='/?g=all'>← All sessions</a></p>"
-        actions = f"<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>"
+        actions = f'<div class=actions>{open_form(s)}<button class="alt resume" data-command="{html.escape(resume_command(s), quote=True)}">Copy resume command</button></div>'
         title = s["prompt"] or title
         actions += session_context(s)
     key = html.escape(s["tool"] + ":" + (agent["id"] if parent else s["id"]))
@@ -874,7 +874,8 @@ def session_page(s, open_turns=3, parent=None, agent=None):
     body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
-<div class=bar data-version='{transcript_version(s) if parent else chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}</article>{CHAT_JS}{COLLAPSE[1]}"""
+<input type=search class=turn-search aria-label="Search transcript" placeholder="Search transcript"><span class=hits role=status></span>
+<div class=bar data-version='{transcript_version(s) if parent else chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}</article>{COLLAPSE[1]}"""
     return page(title, body)
 
 

@@ -289,6 +289,7 @@ function closePreview() {
   requestId++;
   preview.hidden = true;
   lockBackground();
+  conversation.original = null;
   conversation.replaceChildren();
   markPreview();
   focus?.focus({preventScroll:true});
@@ -310,18 +311,28 @@ async function loadPreview(url, live = false) {
     if (!article) throw Error('Transcript unavailable');
     article.querySelector('#collapse').remove();
     article.removeAttribute('id');
+    const original = article.cloneNode(true);
     if (live) {
-      if (conversation.contains(document.activeElement) || paused()) return;
-      if (conversation.firstElementChild?.isEqualNode(article)) return;
-      const previous = new Map([...conversation.querySelectorAll('.turn')].map(d => [d.dataset.key,d.open]));
+      if (conversation.contains(document.activeElement) && document.activeElement.matches('input,textarea,[contenteditable]') || paused()) return;
+      if (conversation.original?.isEqualNode(article)) return;
+      const previous = new Map([...conversation.querySelectorAll('.turn')].map(d => [d.dataset.key,d.hasAttribute('data-before') ? d.dataset.before === 'true' : d.open]));
       for (const d of article.querySelectorAll('.turn')) {
         if (previous.has(d.dataset.key)) d.open = previous.get(d.dataset.key);
       }
     }
+    preview.style.setProperty('--preview-offset',preview.querySelector('.preview-head').offsetHeight+'px');
+    const active = live && conversation.querySelector('.pane-nav [aria-pressed=true]')?.textContent;
+    conversation.original = original;
+    const search = article.querySelector('.turn-search');
+    if (live && search) {
+      search.value = conversation.querySelector('.turn-search')?.value || '';
+    }
+    setupPanels(article, active);
     const position = preview.scrollTop;
     conversation.replaceChildren(article);
     preview.scrollTop = position;
   } catch (error) {
+    if (request === requestId) conversation.original = null;
     if (request === requestId) conversation.textContent = 'Could not load this session. '+error.message;
   }
 }
@@ -461,7 +472,8 @@ function updateComparison(group) {
     const link = row.querySelector('.latest').cloneNode(true);
     link.className = 'transcript-link';
     const meta = document.createElement('p');
-    meta.textContent = [row.dataset.agent, row.dataset.state, ...[...row.querySelectorAll('.work')].map(w=>w.textContent)].join(' · ');
+    const status = [...byId('status').options].find(o=>o.value===row.dataset.state)?.textContent || row.dataset.state;
+    meta.textContent = [row.querySelector('.tag').textContent, status, ...[...row.querySelectorAll('.work')].map(w=>w.textContent)].join(' · ');
     card.append(link,meta);
     const question = row.querySelector('.question,.first');
     if (question) card.append(question.cloneNode(true));
@@ -476,3 +488,48 @@ results.addEventListener('click', event => {
   updateComparison(button.closest('.file-group'));
 });
 document.querySelectorAll('.file-group').forEach(updateComparison);
+
+function setupPanels(article, active) {
+  const nav = document.createElement('div');
+  nav.className = 'pane-nav';
+  const panes = new Map([
+    ['Conversation', '.turn,.bar,.turn-search,.hits'],
+    ['Changes', 'details:not(.turn,.subagents,.more)'],
+    ['Subagents', '.subagents'],
+    ['Memory', '.memory-slot']
+  ]);
+  const children = [...article.children];
+  const choose = name => {
+    article.dataset.pane = name;
+    for (const button of nav.children) button.setAttribute('aria-pressed', button.textContent === name);
+    for (const [title,selector] of panes) {
+      if (title === 'Memory') continue;
+      for (const child of children.filter(c=>c.matches(selector))) child.hidden = title !== name;
+    }
+    if (name === 'Conversation') searchTurns(article.querySelector('.turn-search'));
+  };
+  for (const [name,selector] of panes) {
+    if (!children.some(c=>c.matches(selector))) continue;
+    const button = document.createElement('button');
+    button.className = 'alt';
+    button.textContent = name;
+    button.onclick = () => choose(name);
+    nav.append(button);
+  }
+  const actions = article.querySelector('.actions');
+  if (actions) actions.after(nav);
+  else article.querySelector('.turn-search').before(nav);
+  const unavailable = document.createElement('p');
+  unavailable.className = 'unlinked muted';
+  unavailable.textContent = 'No linked MemConstruct data. Check the connection on Overview.';
+  article.append(unavailable);
+  choose([...nav.children].some(b=>b.textContent===active)?active:'Conversation');
+}
+function movePreview(step) {
+  const urls = [...new Set([...results.querySelectorAll('tr:not([hidden]) .latest')].map(a=>a.href))];
+  const index = urls.indexOf(full.href);
+  if (index < 0) return;
+  loadPreview(urls[(index+step+urls.length)%urls.length]);
+}
+byId('previous').onclick=()=>movePreview(-1);
+byId('next').onclick=()=>movePreview(1);
