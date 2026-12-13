@@ -83,6 +83,9 @@ class Pages(unittest.TestCase):
     def test_overview_links_to_the_matching_queues(self):
         page = self.tab("overview")
         self.assertIn("Waiting for your answer", page)
+        self.assertIn("Longest wait", page)
+        self.assertIn("Which repo?", page)
+        self.assertIn("Recently finished", page)
         self.assertIn("href='/?g=failed'", page)
         self.assertIn("busy one", page)
         self.assertNotIn("hidden one", page)

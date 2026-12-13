@@ -525,8 +525,13 @@ def overview_html(sessions, tabs, day_chats, project):
     attention = [("waiting", "Waiting for your answer"), ("review", "Ready for review"),
                  ("stalled", "Stalled sessions"), ("overlap", "Sessions editing the same files"),
                  ("work", "Sessions with local changes"), ("failed", "Pull requests with failed checks")]
-    items = "".join(f"<a href='/?g={key}'><b>{counts[key]}</b>{label}<span>View →</span></a>"
+    items = "".join(f"<a href='/?g={key}' class='queue queue-{key}'><b>{counts[key]}</b>{label}</a>"
                     for key, label in attention if counts[key])
+    waiting = min((s for s in sessions if s["status"] == "waiting"), key=lambda s: s["ts"], default=None)
+    if waiting:
+        question = html.escape(waiting["question"] or waiting["detail"] or waiting["prompt"])
+        url = f"/s?tool={waiting['tool']}&id={quote(waiting['id'])}"
+        items = f"<a class=oldest href='{url}'><strong>Longest wait</strong> {question}</a>" + items
     if not items:
         items = "<p class=muted>No sessions need your attention.</p>"
     _, totals = summarize_today(day_chats, project)
@@ -534,10 +539,20 @@ def overview_html(sessions, tabs, day_chats, project):
              ("PRs merged", totals["merged"]), ("Tokens", _count(totals["tokens"]))]
     usage = "".join(f"<a href='/?g={'usage' if label == 'Tokens' else 'today'}'>{label}<b>{value}</b></a>" for label, value in today)
     working = sorted((s for s in sessions if s["status"] == "active"), key=lambda s: -s["ts"])
+    concurrent = {}
+    for chat in working:
+        folder = project_of(chat)
+        if folder:
+            concurrent[folder] = concurrent.get(folder, 0) + 1
+    teams = "".join(f"<p>{project_html(folder)} · {count} active sessions</p>"
+                    for folder, count in concurrent.items() if count > 1)
+    finished = sorted((s for s in sessions if s["status"] == "review"), key=lambda s: -s["ts"])
+    completed = _group("Recently finished", finished[:3], "review") if finished else ""
     recent = _group("Working", working[:5], "working", heading=False) or "<p class=muted>No agents are working right now.</p>"
     return f"""<div class=overview><section><h2>Needs attention</h2><div class=attention>{items}</div></section>
 <section><h2>Today</h2><div class=totals>{usage}</div></section></div>
-<div class=section-title><h2>Working now</h2><a href='/?g=working'>View all ({len(working)})</a></div>{recent}"""
+<section class=memory-slot data-memory=overview hidden></section>
+<div class=section-title><h2>Working now</h2><a href='/?g=working'>View all ({len(working)})</a></div>{teams}{recent}{completed}"""
 
 
 SEARCH = """<dialog id=search-dialog aria-label="Quick search"><div class=section-title><h2>Quick search</h2>
@@ -618,7 +633,7 @@ def index_page(group, project=""):
     nav = navigation(tabs, group)
     heading = next(label for key, label, _ in tabs if key == group)
     if group == "overview":
-        groups = overview_html(sessions, tabs, day_chats, project) + "<section class=memory-slot data-memory=overview hidden></section>"
+        groups = overview_html(sessions, tabs, day_chats, project)
     elif group == "usage":
         groups = usage_html(everything) + "<section class=memory-slot data-memory=usage hidden></section>"
     elif group == "activity":
