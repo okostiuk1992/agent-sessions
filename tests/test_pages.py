@@ -323,7 +323,7 @@ class Pages(unittest.TestCase):
         self.assertIn("id=presets", page)
         self.assertIn("Saved views", page)
         self.assertNotIn("Saved filters", page)
-        self.assertIn("id=new-view class=alt disabled", page)
+        self.assertIn("id=new-view class=alt hidden", page)
         self.assertIn("<dialog id=view-dialog", page)
         self.assertIn("id=view-summary", page)
         self.assertIn("id=undo-view", page)

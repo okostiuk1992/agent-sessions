@@ -314,7 +314,6 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 .attention a:hover{border-color:var(--link)}
 .queue-waiting b{color:var(--amber)}.queue-stalled b,.queue-failed b{color:var(--red)}
 
-#density[aria-pressed=true]{color:var(--link);background:var(--tint)}
 .file-group{padding:14px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
 .file-group>summary,#overlap-help>summary{cursor:pointer;color:var(--link)}
 .comparison:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin-top:12px}
@@ -376,7 +375,6 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 #more-filters.applied{background:var(--tint);color:var(--link)}
 #extra-filters{position:absolute;top:calc(100% + 6px);right:0;display:grid;gap:6px;padding:12px;width:210px;z-index:8;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 32px #0002}
 #extra-filters .overlap-filter{justify-content:space-between}
-#save-layout{margin-top:10px}
 #preset-count:empty,#chips:empty,.queue-tools:not(:has(button:not([hidden]))){display:none}
 .session-list{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .session-card{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:18px;align-items:center;padding:15px 18px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:14px;overflow-wrap:anywhere}
@@ -408,11 +406,6 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 .card-note{color:var(--secondary)}
 .overlap-details ul{margin:5px 0}
 .overlap-details a{color:var(--link)}
-.dense .session-card{padding:9px 14px}
-.dense .card-state{margin:2px 0}
-.dense .card-heading .latest{font-size:15px}
-.dense .session-card details>summary{padding-block:2px}
-.dense .session-list{gap:6px}
 .decision{color:var(--amber)}
 @container(max-width:630px){
  .session-card{grid-template-columns:minmax(0,1fr);padding:12px}
@@ -447,9 +440,6 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 #workspace[data-group=review] .open>button{background:transparent;color:var(--link);border:1px solid var(--border)}
 .review-actions{grid-column:1/-1;margin-top:4px}
 .review-actions button,#review-tools button{font-size:13px;padding:6px 10px}
-.dense .review-actions{margin-top:0}
-#workspace[data-group=review] .dense .session-card{row-gap:3px}
-#workspace[data-group=review] .dense .tokens{display:none}
 @container(max-width:740px){
  #workspace[data-group=review] .session-card{grid-template-columns:minmax(0,1fr)}
  #workspace[data-group=review] .card-state{grid-area:3/1;justify-self:start}
@@ -478,5 +468,5 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 }
 .proj>.session-list>.session-card.selected{box-shadow:inset 0 0 0 2px var(--link)}
 .proj>.session-list>.session-card:nth-last-child(1 of :not([hidden])){border-radius:0 0 11px 9px}
-#workspace:has(#results>.empty:not([hidden])) :is(#filters,.queue-tools,.bar,.view-notice,#review-tools,#toggle-filters,#sort-order,#density,#collapse){display:none}
+#workspace:has(#results>.empty:not([hidden])) :is(#filters,.queue-tools,.bar,.view-notice,#review-tools,#toggle-filters,#sort-order,#collapse){display:none}
 @media(min-width:681px){#filters>select{width:150px}}

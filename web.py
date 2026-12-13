@@ -837,10 +837,10 @@ def session_filters(group: str) -> str:
 Saved views<span id=preset-count></span></button>
 <section id=preset-panel hidden aria-label="Saved views">
 <strong>Saved views</strong><small class=muted id=view-scope></small>
-<div id=saved></div><button id=save-layout class=alt hidden>Save current layout</button></section></div>
+<div id=saved></div></section></div>
 </div>
 <div class=queue-tools><span id=chips></span>
-<button id=new-view class=alt disabled>＋ Save view</button>
+<button id=new-view class=alt hidden>＋ Save view</button>
 <button id=reset-filters class=alt hidden>Reset</button></div>
 <details id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
 <summary>What counts as a file overlap?</summary><p id=overlap-text>{OVERLAP_HELP}</p>
@@ -991,7 +991,6 @@ Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></detail
 <div class=page-heading><h1>{"All sessions" if group == "all" else heading}{'<span id=matches-count role=status></span>' if queue else tally}</h1>
 {'<button class=alt id=toggle-filters aria-controls=filters hidden>Search and filters</button>' if review_tools else ""}
 {sort}{COLLAPSE[0]}
-{('<button class=alt id=density aria-pressed=false>Compact rows</button>' if group in (*LISTS, "active", "archived", "overview") else "")}
 </div>
 {tools}{review_tools}
 <div class=split><div class=list>{settings_html(qs or {}) if group == "settings" else ""}<div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>

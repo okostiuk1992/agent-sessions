@@ -153,7 +153,7 @@ function setupViews() {
   let entries = stored(localStorage,storageKey,[]);
   let views = (Array.isArray(entries) ? entries : []).filter(v => typeof v?.label === 'string' &&
     fields.every(f => typeof v[f.id] === 'string')).map(v=>({
-      ...v, sort:[...sort.options].some(o=>o.value===v.sort) ? v.sort : 'default', dense:v.dense===true
+      ...v, sort:[...sort.options].some(o=>o.value===v.sort) ? v.sort : 'default'
     }));
   let selected = stored(localStorage,lastKey,'');
   const close = () => disclose(trigger,false);
@@ -189,7 +189,7 @@ function setupViews() {
     showViews();
   }
   function settings() {
-    const data = {sort:sort.value, dense:results.classList.contains('dense')};
+    const data = {sort:sort.value};
     for (const f of fields) data[f.id] = f.type==='checkbox' ? String(Number(f.checked)) : f.value;
     return data;
   }
@@ -201,24 +201,19 @@ function setupViews() {
       else if (f===q && value) labels.push('Search “'+value+'”');
       else if (value) labels.push([...f.options].find(o=>o.value===value)?.text || value);
     }
-    labels.push([...sort.options].find(o=>o.value===data.sort).text, data.dense?'Compact rows':'Standard rows');
+    labels.push([...sort.options].find(o=>o.value===data.sort).text);
     return labels;
   }
   function changed() {
-    const custom = activeFilters() || sort.value!=='default' || results.classList.contains('dense');
     const filtered = activeFilters();
     const sorted = sort.value!=='default';
     byId('new-view').hidden = !filtered && !sorted;
-    byId('save-layout').hidden = !custom || filtered || sorted;
-    byId('new-view').disabled = !custom;
-    byId('new-view').title = custom ? 'Save these settings' : 'Set a filter, change the order or choose compact rows first.';
     byId('reset-filters').hidden = !filtered && !sorted;
     byId('more-filters').classList.toggle('applied', Boolean(byId('status').value || byId('overlap').checked));
   }
   function apply(view) {
     if (undo.hidden) message('');
     sort.value = view?.sort || 'default';
-    setDensity(view?.dense || false);
     applyFields(view || {});
     remember(view?.label || '');
     changed();
@@ -228,7 +223,6 @@ function setupViews() {
   }
   function reset() {
     apply(null);
-    try { localStorage.setItem('dense','false'); } catch {}
     q.focus();
   }
   byId('reset-filters').onclick = byId('clear').onclick = reset;
@@ -239,7 +233,6 @@ function setupViews() {
   }
   for (const f of fields) f.addEventListener(f===q?'input':'change',edited);
   sort.addEventListener('change',edited);
-  density.addEventListener('click',edited);
   document.addEventListener('groupschanged',changed);
   function edit(mode, view) {
     close();
@@ -279,7 +272,7 @@ function setupViews() {
   }
   byId('cancel-view').onclick = ()=>modal.close();
   name.oninput = ()=>{ error.textContent=''; };
-  byId('save-layout').onclick = byId('new-view').onclick = ()=>edit('Save');
+  byId('new-view').onclick = ()=>edit('Save');
   function remove(view) {
     const index = views.indexOf(view), wasActive = selected===view.label;
     if (!persist(views.filter(v=>v!==view),wasActive?'':selected)) return;
@@ -661,18 +654,6 @@ function setupDivider(id, unit, step) {
 setupDivider('nav-width','px',10);
 setupDivider('pane-width','%',1);
 
-const density = byId('density');
-function setDensity(compact) {
-  results.classList.toggle('dense', compact);
-  density.setAttribute('aria-pressed', compact);
-}
-if (density) {
-  setDensity(stored(localStorage, 'dense', false));
-  density.onclick = () => {
-    setDensity(!results.classList.contains('dense'));
-    try { localStorage.setItem('dense', results.classList.contains('dense')); } catch {}
-  };
-}
 
 function updateComparison(group) {
   const panel = group.querySelector('.comparison');
