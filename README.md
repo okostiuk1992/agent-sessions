@@ -2,13 +2,31 @@
 
 One local page for every Claude Code, Codex and Antigravity chat on this Mac from the last 24 hours, made for running many agents at once.
 
+![The overview page with sample sessions](docs/overview.png)
+
+This is a personal tool with best-effort support. It reads files that Claude Code, Codex and Antigravity keep for themselves.
+Their formats are not documented, so an update to one of them can break a page. The header then shows "Cannot read …".
+
+## Install
+
+You need macOS 13 or later and Python 3.12 or later as `python3` (the one that comes with macOS is older).
+`gh`, signed in, adds pull requests. The menu bar icon needs the Xcode Command Line Tools.
+
 ```sh
+git clone https://github.com/okostiuk1992/agent-sessions.git
+cd agent-sessions
 ./install.sh     # once: links bin/sessions-start and bin/sessions-stop into ~/.local/bin, starts the page, opens Settings
 sessions-start   # http://127.0.0.1:7340
 sessions-stop
 ```
 
 In Settings, turn on start at login and the menu bar icon. Or run `python3 sessions.py`. Python standard library only; it uses `git`, `gh` (pull requests), `osascript` (notifications) and `open`.
+
+## Privacy
+
+The page listens on `127.0.0.1` only and refuses requests addressed to another host name, and actions sent by another site.
+It has no password: any program or user on this Mac can open it and read your chats.
+Your chats stay on this Mac. `gh` asks GitHub for your pull requests, and phone alerts, off by default, go through ntfy.
 
 ## Find a session
 
@@ -88,3 +106,7 @@ The apps use a private local socket. Agent Sessions sends repository hashes, ses
 MemConstruct returns counts, task identifiers, verdicts, navigation keys and short verified claims.
 The connection excludes prompts, transcripts, proofs and the MemConstruct UI token.
 Set `MEMC_SESSION_LINK=0` before you start either app to disable the connection.
+
+## License
+
+[MIT](LICENSE)

@@ -26,7 +26,7 @@ Dependencies run one way: `common` ← `harness`, `repos`, `github`, `alerts`, `
 
 Read `state._open_prs` through the module: the PR thread replaces it.
 
-- Python standard library only. External commands: `git`, `gh`, `osascript`, `open`, `launchctl`, `swiftc` and `codesign` to build the menu bar app (`tray/AgentSessionsTray.swift`, AppKit only).
+- Python 3.12 or later, standard library only. External commands: `git`, `gh`, `osascript`, `open`, `launchctl`, `swiftc` and `codesign` to build the menu bar app (`tray/AgentSessionsTray.swift`, AppKit only).
 - Test: `python3 -m unittest discover tests`; GitHub Actions (`.github/workflows/tests.yml`) runs them on every push. Pipe the output only after checking the exit status: `cmd | tail` hides a failure from `&&`.
 - `tests/test_pages.py` renders every tab, a chat and a sub-agent on sample data and checks the HTML is balanced.
 - `tests/test_real_cases.py` runs the whole scan on a fake home folder: `tests/fixtures/home` holds one file per case found in real use, in the harness's own format with made-up content (`@-N@` = N seconds before the test runs), and the test builds an Antigravity database. When a harness's format surprises the page, add the case there with the expected status before fixing it.
@@ -77,6 +77,7 @@ The external model processes the code it reads. Check transfer permissions befor
 
 ## How it works
 
+- The server listens on 127.0.0.1 and answers only requests whose `Host` is `127.0.0.1` or `localhost` with its port (`Handler._refuse_foreign_host`, against DNS rebinding: the pages hold transcripts); a POST also needs the page's own `Origin`.
 - A watcher thread rebuilds `snapshot()` every 5 s and sends notifications; another refreshes pull requests every 30 s, so slow `gh` calls never hold the chats up. Pages read the snapshot and do not rescan; an open page polls `/version` (a digest of what it shows; `?tool=…&id=…` for one chat's page) every 2 s and reloads only when it changes.
 - `gh` runs from `~`: inside a repository it takes its host from the git remote, and SSH host aliases break it. Each of the user's `gh` accounts is tried in turn.
 - Pull requests: every open PR any account authored (`gh search prs --author @me`, cached 2 min), plus PRs the chats mention; the PR tab is not limited to 24 hours.

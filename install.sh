@@ -2,6 +2,7 @@
 # Put sessions-start and sessions-stop in ~/.local/bin, start the page and open its Settings,
 # where you can turn on start at login and the menu bar icon.
 set -e
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || { echo "Agent Sessions needs Python 3.12 or later as python3."; exit 1; }
 dir=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$HOME/.local/bin"
 for name in sessions-start sessions-stop; do
