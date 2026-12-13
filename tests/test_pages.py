@@ -152,7 +152,9 @@ class Pages(unittest.TestCase):
         state.github_repos = lambda repo: {"org/app"} if repo == "/nowhere/app" else set()
         work = [dict(root=root, branch="fix", dirty=[path], unpushed=[])
                 for root, path in (("/nowhere/app", "one.py"), ("/nowhere/web", "two.py"))]
-        page = check(self, web.work_groups([chat("multi", "multi", work=work, overlap={"peer": dict(title="peer", files=["one.py"])})], "/nowhere/app", [(PR, [])]))
+        work[0]["dirty"].extend(["a", "b", "c", "d"])
+        page = check(self, web.work_groups([chat("multi", "multi", work=work, overlap={"peer": dict(title="peer", files=["/nowhere/app/one.py", "/nowhere/web/two.py", "/nowhere/app/nested/file"])})], "/nowhere/app", [(PR, [])]))
+        self.assertIn("Show more (2)", page)
         self.assertIn("1 file also edited", page)
         self.assertIn("one.py", page)
         self.assertNotIn("two.py", page)

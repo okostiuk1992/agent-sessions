@@ -65,6 +65,14 @@ function filter() {
   for (const row of rows) {
     const data = row.dataset;
     row.hidden = !data.search.includes(term);
+    const extra = row.querySelector('.extra-files');
+    if (extra && term && [...extra.querySelectorAll('code')].some(path=>path.textContent.toLowerCase().includes(term))) {
+      extra.dataset.before ??= String(extra.open);
+      extra.open = true;
+    } else if (extra?.hasAttribute('data-before')) {
+      extra.open = extra.dataset.before === 'true';
+      delete extra.dataset.before;
+    }
     const facet = byId('git-filter')?.value;
     if (facet && !data.facets.split(' ').includes(facet)) row.hidden = true;
     if (!data.session || !byId('filters')) continue;

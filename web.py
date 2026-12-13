@@ -169,9 +169,12 @@ def _rows(sessions, in_project=False, group=""):
             labels += (f"<span class=shared title='Agents in one folder can overwrite each other&#39;s changes. Give one its own git worktree.'>"
                        f"Same folder as: {html.escape(names)}</span>")
         if group == "work":
-            labels += "".join(f"<div class=files>{html.escape(label)} · <code>{html.escape(path)}</code></div>"
-                              for w in s["work"] for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed"))
-                              for path in w[key])
+            files = [f"<div class=files>{label} · <code>{html.escape(path)}</code></div>"
+                     for w in s["work"] for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed"))
+                     for path in w[key]]
+            labels += "".join(files[:3])
+            if len(files) > 3:
+                labels += f"<details class=extra-files><summary>Show more ({len(files)-3})</summary>{''.join(files[3:])}</details>"
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         labels += _agents_html(s)
         rows.append(
@@ -221,7 +224,14 @@ def work_groups(sessions, project, prs):
             if project and repo != project:
                 continue
             key = (repo, work["branch"] or "", work["root"])
-            branches.setdefault(key, []).append(dict(chat, work=[work]))
+            paths = {os.path.join(work["root"], name).replace(HOME, "~")
+                     for name in (*work["dirty"], *work["unpushed"])}
+            peers = {}
+            for peer, item in chat["overlap"].items():
+                shared = [path for path in item["files"] if path in paths]
+                if shared:
+                    peers[peer] = dict(item, files=shared)
+            branches.setdefault(key, []).append(dict(chat, work=[work], overlap=peers))
     sections = []
     for (repo, branch, root), chats in branches.items():
         links = []
