@@ -5,25 +5,6 @@ proj.addEventListener('change',()=>{
 if(proj.value==='__more'){const m=proj.querySelector('[value=__more]');for(const [v,l] of JSON.parse(proj.dataset.more))proj.add(new Option(l,v),m);m.remove();
 proj.value=document.cookie.match(/project=([^;]*)/)?decodeURIComponent(RegExp.$1):'';try{proj.showPicker();}catch(e){}return;}
 document.cookie='project='+encodeURIComponent(proj.value)+';path=/;max-age=31536000;samesite=strict';location.reload();});
-function filter(){const t=q.value.toLowerCase();
-for(const r of document.querySelectorAll('tr[data-search]'))r.hidden=!r.dataset.search.includes(t);
-for(const d of document.querySelectorAll('details'))d.hidden=!d.querySelector('tr[data-search]:not([hidden])');
-if(t)for(const d of document.querySelectorAll('details:not([hidden])'))d.open=true;}
-q.addEventListener('input',filter);
-// Remember which groups you opened or closed.
-const KEY='groups:'+location.search;const saved=stored(sessionStorage,KEY,{});
-for(const d of document.querySelectorAll('details')){if(d.dataset.key in saved)d.open=saved[d.dataset.key];
-d.addEventListener('toggle',()=>{if(!q.value){saved[d.dataset.key]=d.open;sessionStorage.setItem(KEY,JSON.stringify(saved));}});}
-// Reload when what the page shows has changed (the server rescans every 5 s), unless you are searching.
-const shown=document.querySelector('nav.tabs').dataset.version;
-setInterval(async()=>{if(q.value||document.visibilityState!=='visible')return;
-try{if(await(await fetch('/version',{cache:'no-store'})).text()!==shown)location.reload();}catch(e){}},2000);
-// "Show all projects" on an empty, filtered tab.
-for(const a of document.querySelectorAll('[data-reset]'))a.addEventListener('click',e=>{e.preventDefault();document.cookie='project=;path=/;max-age=0;samesite=strict';location.reload();});
-// "· 12 min" after each waiting reason, kept current.
-const ago=t=>{const m=Math.floor((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';};
-const tick=()=>{for(const e of document.querySelectorAll('.since'))e.textContent=' · '+ago(+e.dataset.t);};tick();setInterval(tick,30000);
-
 const byId = id => document.getElementById(id);
 const theme = byId('theme');
 theme.value = ['light','dark'].includes(document.documentElement.dataset.theme) ? document.documentElement.dataset.theme : 'system';
@@ -45,3 +26,115 @@ byId('menu').onclick = () => {
   showMenu(expand);
   if (!narrow.matches) localStorage.setItem('compact', JSON.stringify(!expand));
 };
+
+const results = byId('results');
+const group = byId('workspace').dataset.group;
+const key = 'groups:' + group + ':' + proj.value;
+const saved = stored(sessionStorage, key, {});
+const groups = () => results.querySelectorAll('details[data-key]');
+function restoreGroups() {
+  for (const d of groups()) {
+    if (typeof saved[d.dataset.key] === 'boolean') d.open = saved[d.dataset.key];
+  }
+}
+restoreGroups();
+results.addEventListener('toggle', e => {
+  if (!e.target.matches('details[data-key]') || q.value) return;
+  saved[e.target.dataset.key] = e.target.open;
+  sessionStorage.setItem(key, JSON.stringify(saved));
+}, true);
+function filter() {
+  const term = q.value.trim().toLowerCase();
+  const rows = [...results.querySelectorAll('[data-search]')];
+  for (const row of rows) row.hidden = !row.dataset.search.includes(term);
+  for (const d of groups()) {
+    d.hidden = !!term && !d.querySelector('[data-search]:not([hidden])');
+    if (term && !d.hidden) d.open = true;
+  }
+  byId('no-results').hidden = !term || rows.some(row => !row.hidden);
+}
+q.oninput = filter;
+byId('clear').onclick = () => { q.value = ''; filter(); q.focus(); };
+document.addEventListener('click', event => {
+  for (const menu of document.querySelectorAll('.more[open]')) {
+    if (!menu.contains(event.target)) menu.open = false;
+  }
+  if (event.target.closest('[data-reset]')) {
+    event.preventDefault();
+    document.cookie = 'project=;path=/;max-age=0;samesite=strict';
+    location.reload();
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  const menu = document.querySelector('.more[open]');
+  if (menu) { menu.open = false; menu.querySelector('summary').focus(); }
+});
+
+function tick() {
+  for (const el of results.querySelectorAll('.since,[data-time]')) {
+    const mins = Math.floor((Date.now()/1000 - Number(el.dataset.t || el.dataset.time))/60);
+    const age = mins < 1 ? 'Just now' : mins < 60 ? mins+' min' : Math.floor(mins/60)+' h '+(mins%60)+' min';
+    el.textContent = el.classList.contains('since') ? ' · '+age : age;
+  }
+}
+tick();
+setInterval(tick, 30000);
+
+async function readPage(url) {
+  const response = await fetch(url, {cache:'no-store'});
+  if (!response.ok) throw Error('HTTP '+response.status);
+  return response.text();
+}
+const parsePage = text => new DOMParser().parseFromString(text, 'text/html');
+const tabs = document.querySelector('nav.tabs');
+const paused = () => document.hidden || getSelection().toString() || document.querySelector('.more[open],dialog[open]');
+function updateList(page) {
+  const focused = document.activeElement;
+  const session = focused.closest('[data-session]')?.dataset.session;
+  const rows = [...results.querySelectorAll('[data-session]')];
+  const anchor = rows.find(row => row.getBoundingClientRect().bottom > 0);
+  const top = anchor?.getBoundingClientRect().top;
+  for (const id of ['links','health','usage','results']) {
+    const target = byId(id), incoming = page.getElementById(id);
+    if (!target.isEqualNode(incoming)) target.replaceChildren(...incoming.childNodes);
+  }
+  const picker = page.getElementById('proj');
+  if (picker.value !== proj.value) { location.reload(); return; }
+  if (focused !== proj && !proj.isEqualNode(picker)) {
+    proj.dataset.more = picker.dataset.more;
+    proj.replaceChildren(...picker.childNodes);
+  }
+  restoreGroups();
+  filter();
+  tick();
+  document.dispatchEvent(new Event('groupschanged'));
+  for (const row of results.querySelectorAll('[data-session]')) {
+    if (row.dataset.session === anchor?.dataset.session && top < 0 && row.offsetHeight) {
+      window.scrollBy(0, row.getBoundingClientRect().top-top);
+    }
+    if (row.dataset.session === session && !focused.isConnected) {
+      row.querySelector(focused.matches('button') ? 'button' : '.latest')?.focus({preventScroll:true});
+    }
+  }
+  tabs.dataset.version = page.querySelector('nav.tabs').dataset.version;
+}
+let updating = false;
+async function refresh() {
+  if (updating || paused()) return;
+  updating = true;
+  try {
+    const version = await readPage('/version');
+    if (version !== tabs.dataset.version) {
+      const page = parsePage(await readPage(location.pathname+location.search));
+      if (!paused()) updateList(page);
+    }
+    byId('live').textContent = 'Live';
+    byId('live').classList.remove('off');
+  } catch (error) {
+    byId('live').textContent = 'Retrying';
+    byId('live').classList.add('off');
+    byId('live').title = error.message;
+  } finally { updating = false; }
+}
+setInterval(refresh, 2000);

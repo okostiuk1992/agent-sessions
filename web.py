@@ -60,14 +60,16 @@ APP_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
 def open_form(s):
     hidden = (f"<input type=hidden name=tool value={html.escape(s['tool'])}>"
               f"<input type=hidden name=id value='{html.escape(s['id'])}'>")
+    archive_label = "Archive in Codex" if s["tool"] == "codex" else "Hide locally"
     return (f"<form method=post action=/open class=open>{hidden}"
             f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
+            "<details class=more><summary aria-label='More actions'>•••</summary><div>"
             f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
             + (f"<button formaction=/reviewed class=alt title='Clear it from Ready for review until the agent does more"
                f" (opening it does this too)'>Reviewed</button>" if s["status"] == "review" else "")
             + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
-               f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>Archive</button>")
-            + "</form>")
+               f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>{archive_label}</button>")
+            + "</div></details></form>")
 
 
 def _work_badge(w):
@@ -146,11 +148,11 @@ def _rows(sessions, in_project=False, group=""):
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         labels += _agents_html(s)
         rows.append(
-            f"<tr data-search='{search}'>"
+            f"<tr data-search='{search}' data-session='{s['tool']}:{html.escape(s['id'])}' data-ts='{int(s['ts'])}'>"
             f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
-            f"<td class=muted>{when[:10]}<br>{when[11:]}</td><td>{open_form(s)}</td></tr>")
+            f"<td class=muted><time title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
 
 
@@ -509,8 +511,8 @@ def index_page(group, project=""):
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
-<div class=bar><input type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
-<div id=results>{groups}</div></section></div>
+<div class=bar><input {"hidden" if group in ("today", "worktrees") else ""} type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
+<div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></section></div>
 <script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
 

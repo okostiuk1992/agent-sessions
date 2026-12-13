@@ -126,3 +126,20 @@ a:hover{text-decoration:underline;text-underline-offset:3px}
  .compact #menu span{display:inline}
  #workspace{padding-top:16px}
 }
+
+#results th:nth-child(4){width:205px}
+.open,.actions .open{flex-direction:row;align-items:center;gap:7px}
+.open>button{padding:7px 10px;font-size:13px;font-weight:550}
+.more{position:relative}
+.more summary{padding:5px 8px;border:1px solid var(--border);border-radius:8px;list-style:none;color:var(--secondary)}
+.more summary::before{display:none}
+.more>div{position:absolute;z-index:5;right:0;top:calc(100% + 4px);display:grid;min-width:165px;border-radius:10px;border:1px solid var(--border);background:var(--panel);box-shadow:0 10px 24px #0002;padding:4px}
+.more button.alt{text-align:left;padding:9px;border:none;color:inherit;font-size:13px}
+.more button:hover,.more[open] summary{background:var(--tint)}
+#results tr[data-session] td{padding-block:14px}
+.title .latest,.title .question{white-space:normal;overflow-wrap:anywhere}
+.title .latest:hover{color:var(--link)}
+.title .first{margin-top:3px}
+.title .question{margin-top:8px;padding:8px 12px;background:color-mix(in srgb,var(--amber) 7%,transparent)}
+time{white-space:nowrap}
+#results{padding-bottom:105px}
