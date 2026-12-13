@@ -78,6 +78,9 @@ function filter() {
     d.hidden = !!active && !d.querySelector('[data-search]:not([hidden])');
     if (active && !d.hidden) d.open = true;
   }
+  if (!preview.hidden && ![...results.querySelectorAll('tr:not([hidden]) .latest')].some(a => a.href === full.href)) {
+    closePreview();
+  }
   byId('no-results').hidden = !active || rows.some(row => !row.hidden);
   document.dispatchEvent(new Event('groupschanged'));
 }
@@ -279,7 +282,7 @@ function markPreview() {
   }
 }
 function closePreview() {
-  const focus = results.querySelector('.selected .latest');
+  const focus = results.querySelector('.selected:not([hidden]) .latest');
   requestId++;
   preview.hidden = true;
   lockBackground();
@@ -415,3 +418,13 @@ results.addEventListener('click', async event => {
   }
   setTimeout(() => { button.textContent = 'Copy command'; }, 2500);
 });
+
+for (const [id, unit] of [['nav-width','px'], ['pane-width','%']]) {
+  const slider = byId(id);
+  slider.value = stored(localStorage, id, Number(slider.value));
+  const applyWidth = () => document.documentElement.style.setProperty('--'+id, slider.value + unit);
+  applyWidth();
+  slider.oninput = applyWidth;
+  slider.onchange = () => localStorage.setItem(id, slider.value);
+  slider.title = slider.getAttribute('aria-label');
+}

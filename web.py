@@ -667,7 +667,10 @@ def index_page(group, project=""):
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
-<section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{"All sessions" if group == "all" else heading}</h1>
+<section id=workspace data-group="{group}"><div id=health>{health}</div>
+<div class=page-heading><h1>{"All sessions" if group == "all" else heading}</h1>
+<input type=range id=nav-width aria-label="Navigation width" min=190 max=320 value=222>
+<input type=range id=pane-width aria-label="Preview width" min=36 max=60 value=46></div>
 <div class=bar><input {"hidden" if group in ("overview", "today", "usage") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>
 {session_filters(group) if group in (*LISTS, "active", "archived") else ""}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>

@@ -103,7 +103,7 @@ main:has(.workspace){max-width:1600px;padding:0 24px 48px}
 #live.off::before{background:var(--amber)}
 select,input[type=search],input[type=text],dialog{font:inherit;background:var(--panel);color:var(--ink);border:1px solid var(--border);padding:7px 10px;border-radius:8px;min-width:0}
 #proj{max-width:min(28vw,270px)}
-.workspace{display:grid;grid-template-columns:222px minmax(0,1fr);gap:32px}
+.workspace{display:grid;grid-template-columns:var(--nav-width,222px) minmax(0,1fr);gap:32px}
 .workspace.compact{grid-template-columns:54px minmax(0,1fr)}
 #workspace{min-width:0;padding:24px 0}
 .tabs{position:sticky;top:0;align-self:start;border-right:1px solid var(--border);max-height:100vh;overflow:auto;padding:16px 12px 20px 0}
@@ -166,7 +166,7 @@ time{white-space:nowrap}
 tr.selected td,tr.selected:hover td{background:var(--tint)}
 .split{display:flex;align-items:flex-start;gap:22px}
 .list{flex:1;min-width:0;container-type:inline-size}
-#preview{width:46%;position:sticky;top:10px;background:var(--panel);border:1px solid var(--border);border-radius:12px;max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain}
+#preview{width:var(--pane-width,46%);position:sticky;top:10px;background:var(--panel);border:1px solid var(--border);border-radius:12px;max-height:calc(100vh - 24px);overflow:auto;overscroll-behavior:contain}
 .preview-head{position:sticky;top:0;display:flex;justify-content:space-between;align-items:center;padding:12px 16px;background:var(--panel);border-bottom:1px solid var(--border);z-index:2}
 .preview-head a{color:var(--link);font-size:13px}
 #conversation{padding:16px}
@@ -331,3 +331,15 @@ main:has(.settings){max-width:950px;padding-top:0}
 .finish-session li{margin:6px 0}
 .finish-session li button{margin:3px 0 3px 6px}
 .finish-session form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+
+.page-heading{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.page-heading h1{margin-right:auto}
+.page-heading input{width:74px;accent-color:var(--link)}
+.compact #nav-width,#workspace:has(#preview[hidden]) #pane-width{display:none}
+#results .title,.list,.split,#conversation{min-width:0;overflow-wrap:anywhere}
+#results .title .latest,#results .title .first{overflow-wrap:anywhere}
+#filters select{min-width:0;text-overflow:ellipsis}
+#reset-filters[hidden]{display:block!important;visibility:hidden}
+@media(max-width:900px){#nav-width{display:none}}
+@media(max-width:800px){#pane-width{display:none}}
+@media(max-width:680px){#reset-filters[hidden]{display:none!important}}
