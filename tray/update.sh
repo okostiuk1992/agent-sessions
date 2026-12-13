@@ -35,7 +35,10 @@ case "$1" in
             fail "The checkout changed. Check for updates again."
         git merge --ff-only --no-overwrite-ignore --quiet "$target" >&2 || fail "Git could not update main. Check the checkout."
         log="$HOME/Library/Logs/AgentSessions-update.log"
-        launchctl submit -l "local.agent-sessions.tray.update.$$" -o "$log" -e "$log" -- /bin/sh "$0" restart "$PWD" "$4" ||
+        # Remove the keepalive job even if the installer fails or replaces this script.
+        label="local.agent-sessions.tray.update.$$"
+        launchctl submit -l "$label" -o "$log" -e "$log" -- /bin/sh -c \
+            '/bin/sh "$@"; launchctl remove "$0"' "$label" "$0" restart "$PWD" "$4" ||
             fail "Cannot schedule the restart. Check the launch service."
         ;;
     *) exit 1 ;;
