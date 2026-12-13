@@ -199,3 +199,13 @@ class ConnectionTests(unittest.TestCase):
             self.assertFalse(memc.open_target(stale))
             self.assertTrue(memc.open_target(memc.projects()["a"]["overview"]))
             self.assertEqual(opened[-1],("old","a"*64))
+
+    def test_only_ticket_protocol_is_accepted(self):
+        import json
+        with patch.object(memc.socket,"socket") as connect:
+            sock = connect.return_value.__enter__.return_value
+            stream = sock.makefile.return_value.__enter__.return_value
+            stream.readline.return_value = b'{"version":1,"projects":{}}\n'
+            with self.assertRaises(ValueError):
+                memc.exchange("socket",sessions=[])
+            self.assertEqual(json.loads(sock.sendall.call_args.args[0])["version"],2)

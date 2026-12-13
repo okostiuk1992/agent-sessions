@@ -10,6 +10,7 @@ import time
 from common import PROBLEMS
 from repos import main_repo, repository_root, repository_digest
 
+PROTOCOL = 2
 LIMIT = 2_000_000
 _feed = (0, {}, {})
 
@@ -33,7 +34,7 @@ def endpoints():
 
 
 def exchange(path, **request):
-    data = json.dumps(dict(request, version=1)).encode()
+    data = json.dumps(dict(request, version=PROTOCOL)).encode()
     if len(data) > LIMIT:
         raise ValueError("Too many sessions.")
     with socket.socket(socket.AF_UNIX) as client:
@@ -45,7 +46,7 @@ def exchange(path, **request):
     if len(line) > LIMIT or not line.endswith(b"\n"):
         raise ValueError("Incomplete response.")
     result = json.loads(line)
-    if not isinstance(result, dict) or result.get("version") != 1:
+    if not isinstance(result, dict) or result.get("version") != PROTOCOL:
         raise ValueError("Unknown version.")
     return result
 
