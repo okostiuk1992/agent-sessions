@@ -155,3 +155,15 @@ class ConnectionTests(unittest.TestCase):
                 rows = memc.metadata([chat,dict(chat,id="b")])
             self.assertEqual(rows[0]["files"],["src/a","src/b"])
             self.assertEqual([call.args[1] for call in calls.call_args_list],["rev-parse"]*4)
+
+    def test_watch_recovers_from_one_failed_snapshot(self):
+        from common import PROBLEMS
+        with (patch.dict(PROBLEMS),
+              patch.object(memc, "refresh", side_effect=[KeyError("status"), None]) as run,
+              patch("time.sleep", side_effect=[None, StopIteration]),
+              patch("builtins.print") as logged):
+            with self.assertRaises(StopIteration):
+                memc.watch(lambda: [])
+            self.assertEqual(run.call_count, 2)
+            logged.assert_called_once()
+            self.assertNotIn("MemConstruct", PROBLEMS)

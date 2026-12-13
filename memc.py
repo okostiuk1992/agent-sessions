@@ -6,6 +6,7 @@ import socket
 import stat
 import time
 
+from common import PROBLEMS
 from repos import main_repo, repository_root, repository_digest
 
 LIMIT = 2_000_000
@@ -154,8 +155,13 @@ def watch(snapshot):
     while True:
         try:
             refresh(snapshot)
-        except (OSError, ValueError) as exc:
-            print("Cannot refresh MemConstruct:", exc, flush=True)
+        except Exception as exc:
+            # One failed scan must not end the watcher. Keep session content out of logs.
+            message = f"Cannot refresh MemConstruct ({type(exc).__name__}). Retrying."
+            PROBLEMS["MemConstruct"] = message
+            print(message, flush=True)
+        else:
+            PROBLEMS.pop("MemConstruct", None)
         time.sleep(12)
 
 
