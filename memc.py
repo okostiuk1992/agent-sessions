@@ -48,10 +48,14 @@ def exchange(path, **request):
     return result
 
 
+def memory_folder(session):
+    return session.get("launch_cwd") or session["cwd"]
+
+
 def overlaps(session):
     if not session.get("overlap"):
         return []
-    repo = repo_state(session["cwd"])
+    repo = repo_state(memory_folder(session))
     if not repo:
         return []
     paths = set()
@@ -72,7 +76,7 @@ def metadata(sessions):
     digests = {}
     rows = []
     for session in sessions:
-        cwd = session["cwd"]
+        cwd = memory_folder(session)
         if cwd not in digests:
             digests[cwd] = repository_digest(cwd)
         parent = None
@@ -85,7 +89,7 @@ def metadata(sessions):
             child = agent["session"]
             if not child and not agent["log"]:
                 continue
-            folder = child["cwd"] if child else cwd
+            folder = memory_folder(child) if child else cwd
             if folder not in digests:
                 digests[folder] = repository_digest(folder)
             if digests[folder]:
@@ -106,12 +110,12 @@ def refresh(snapshot):
     paths = endpoints()
     sessions = snapshot() if paths else []
     rows = metadata(sessions)
-    folders = {s["tool"] + ":" + s["id"]: s["cwd"] for s in sessions}
+    folders = {s["tool"] + ":" + s["id"]: memory_folder(s) for s in sessions}
     for s in sessions:
         for agent in s.get("agents", []):
             child = agent["session"]
             if child:
-                folders[child["tool"] + ":" + agent["id"]] = child["cwd"]
+                folders[child["tool"] + ":" + agent["id"]] = memory_folder(child)
     expected = {}
     for row in rows:
         expected.setdefault(row["project"], set()).add(row["key"])

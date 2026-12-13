@@ -177,6 +177,9 @@ def parse_claude(path, sidechain=False):
         s["cwd"] = d.get("cwd") or s["cwd"]  # the latest folder: a chat can move
         if d.get("isSidechain") and not sidechain:
             continue
+        if d.get("cwd") and not d.get("isSidechain"):
+            # Claude hooks keep the launch project even when the shell changes folders.
+            s.setdefault("launch_cwd", d["cwd"])
         if d.get("type") in ("user", "assistant") and d.get("timestamp"):
             s["last"] = max(s.get("last", ""), d["timestamp"])
         m = d.get("message") or {}

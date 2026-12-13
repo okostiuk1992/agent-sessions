@@ -125,3 +125,17 @@ class ConnectionTests(unittest.TestCase):
             rows=memc.metadata([chat])
         self.assertEqual(chat["tokens_today"],[34,0])
         self.assertEqual([row.get("tokens",0) for row in rows],[15,0,19])
+
+    def test_claude_links_to_launch_repository_after_directory_change(self):
+        import json
+        from harness import parse_claude
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as root:
+            log = Path(root)/"chat.jsonl"
+            log.write_text("\n".join(json.dumps(dict(type="user",cwd=folder,
+                                message={"content":"sample"})) for folder in ("/first","/second")))
+            chat = parse_claude(str(log))
+        chat.update(status="waiting", agents=[])
+        self.assertEqual(chat["cwd"],"/second")
+        with patch.object(memc,"repository_digest",side_effect=lambda folder: folder):
+            self.assertEqual(memc.metadata([chat])[0]["project"],"/first")
