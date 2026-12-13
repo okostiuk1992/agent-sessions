@@ -1,6 +1,7 @@
 """The pages: chat lists, pull requests and one chat's history, and the HTTP handler that serves them."""
 import html
 import json
+import memc
 import re
 import shlex
 import os
@@ -38,6 +39,8 @@ with open(os.path.join(STATIC, "page.js")) as _f:
 
 with open(os.path.join(STATIC, "stored.js")) as _f:
     STORED_JS = f"<script>{_f.read()}</script>"
+with open(os.path.join(STATIC, "companion.js")) as _f:
+    COMPANION_JS = f"<script>{_f.read()}</script>"
 with open(os.path.join(STATIC, "notify.js")) as _f:
     NOTIFY_JS = f"<script>{_f.read()}</script>"
 with open(os.path.join(STATIC, "settings.js")) as _f:
@@ -51,7 +54,7 @@ with open(os.path.join(STATIC, "collapse.js")) as _f:
 
 
 def page(title, body):
-    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title>{STORED_JS}<script>document.documentElement.dataset.theme=stored(localStorage,'theme','system')</script><style>{CSS}</style></head><body><main>{body}</main>{NOTIFY_JS}</body></html>"
+    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title>{STORED_JS}<script>document.documentElement.dataset.theme=stored(localStorage,'theme','system')</script><style>{CSS}</style></head><body><main>{body}</main>{NOTIFY_JS}{COMPANION_JS}</body></html>"
 
 
 ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on this page (Claude Code has no archive command)",
@@ -816,6 +819,8 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         actions = f"<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>"
         title = s["prompt"] or title
         actions += session_context(s)
+        key = html.escape(s["tool"] + ":" + s["id"])
+        actions += f"<section class=memory-slot data-memory='{key}' hidden></section>"
     body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
@@ -879,6 +884,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
         fields = parse_qs(self.rfile.read(min(length, 8192)).decode())
+        if self.path in ("/integration", "/memory/open"):
+            if origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Agent-Sessions") != "1":
+                return self._send(403, "forbidden", "text/plain")
+            data = (memc.projects() if self.path == "/integration" else
+                    {"opened": memc.open_target(fields.get("key", [""])[0])})
+            return self._send(200, json.dumps(data), "application/json", [("Cache-Control", "no-store")])
         if self.path in ("/settings", "/settings/test/mac", "/settings/test/phone"):  # one form: this Mac and the phone
             save_mac_settings(fields)
             error = save_phone_settings(fields) or save_startup_settings(fields)

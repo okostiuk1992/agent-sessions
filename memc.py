@@ -87,3 +87,12 @@ def watch(snapshot):
         except (OSError, ValueError) as exc:
             print("Cannot refresh MemConstruct:", exc, flush=True)
         time.sleep(12)
+
+def open_target(key):
+    expires, path, _ = _feed
+    if not isinstance(key, str) or len(key) != 64 or expires <= time.monotonic() or path not in endpoints():
+        return False
+    try:
+        return exchange(path, open=key).get("opened") is True
+    except (OSError, ValueError, RecursionError):
+        return False

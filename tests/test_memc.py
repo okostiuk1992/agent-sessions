@@ -26,3 +26,8 @@ class ConnectionTests(unittest.TestCase):
         with patch.object(memc, "endpoints", return_value=[]):
             memc.refresh(lambda: self.fail("Unexpected scan"))
         self.assertEqual(memc.projects(), {})
+
+    def test_expired_target(self):
+        with patch.object(memc, "_feed", (0, "old", {})), patch.object(memc, "exchange") as send:
+            self.assertFalse(memc.open_target("a"*64))
+            send.assert_not_called()
