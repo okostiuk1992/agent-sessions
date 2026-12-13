@@ -1,5 +1,6 @@
 """Git: what each chat left uncommitted or unpushed, files two chats both edited, worktrees and GitHub remotes."""
 import functools
+import hashlib
 from datetime import datetime
 import re
 import os
@@ -139,3 +140,11 @@ def worktrees(main):
         found.append(entry)
     _worktrees[main] = (time.time(), found)
     return found
+
+def repository_digest(cwd):
+    """Linked worktrees share the Git common directory."""
+    if not cwd or not os.path.isdir(cwd):
+        return None
+    common = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir", expected=True)
+    if common:
+        return hashlib.sha256(os.fsencode(os.path.realpath(common.rstrip("\n")))).hexdigest()

@@ -1,0 +1,89 @@
+"""Read the optional MemConstruct feed through a private local socket."""
+import json
+import os
+from pathlib import Path
+import socket
+import stat
+import time
+
+from repos import repository_digest
+
+LIMIT = 2_000_000
+_feed = (0, None, {})
+
+
+def endpoints():
+    folder = Path.home() / ".memconstruct-links"
+    if os.getenv("MEMC_SESSION_LINK") == "0":
+        return []
+    try:
+        info = folder.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            return []
+        found = []
+        for path in folder.glob("mc-*.sock"):
+            info = path.lstat()
+            if stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077:
+                found.append((info.st_mtime, path))
+        return [path for _, path in sorted(found, reverse=True)]
+    except OSError:
+        return []
+
+
+def exchange(path, **request):
+    data = json.dumps(dict(request, version=1)).encode()
+    if len(data) > LIMIT:
+        raise ValueError("Too many sessions.")
+    with socket.socket(socket.AF_UNIX) as client:
+        client.settimeout(4)
+        client.connect(str(path))
+        client.sendall(data + b"\n")
+        with client.makefile("rb") as stream:
+            line = stream.readline(LIMIT + 1)
+    if len(line) > LIMIT or not line.endswith(b"\n"):
+        raise ValueError("Incomplete response.")
+    result = json.loads(line)
+    if not isinstance(result, dict) or result.get("version") != 1:
+        raise ValueError("Unknown version.")
+    return result
+
+
+def metadata(sessions):
+    digests = {}
+    rows = []
+    for session in sessions:
+        cwd = session["cwd"]
+        if cwd not in digests:
+            digests[cwd] = repository_digest(cwd)
+        if digests[cwd]:
+            rows.append({"project": digests[cwd], "key": session["tool"] + ":" + session["id"]})
+    return rows
+
+
+def refresh(snapshot):
+    global _feed
+    paths = endpoints()
+    rows = metadata(snapshot()) if paths else []
+    for path in paths:
+        try:
+            projects = exchange(path, sessions=rows).get("projects")
+            if isinstance(projects, dict):
+                _feed = (time.monotonic() + 35, path, projects)
+                return
+        except (OSError, ValueError, RecursionError):
+            continue
+    _feed = (0, None, {})
+
+
+def projects():
+    expires, _, data = _feed
+    return data if expires > time.monotonic() else {}
+
+
+def watch(snapshot):
+    while True:
+        try:
+            refresh(snapshot)
+        except (OSError, ValueError) as exc:
+            print("Cannot refresh MemConstruct:", exc, flush=True)
+        time.sleep(12)

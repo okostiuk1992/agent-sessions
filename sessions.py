@@ -14,7 +14,8 @@ import time
 from http.server import ThreadingHTTPServer
 
 from common import PORT
-from state import watch_for_waiting, watch_prs
+import memc
+from state import snapshot, watch_for_waiting, watch_prs
 from web import Handler, STATIC
 
 
@@ -48,5 +49,6 @@ if __name__ == "__main__":
     threading.Thread(target=watch_for_waiting, daemon=True).start()
     threading.Thread(target=watch_prs, daemon=True).start()
     threading.Thread(target=reload_on_change, daemon=True).start()
+    threading.Thread(target=memc.watch, args=(snapshot,), daemon=True).start()
     print(f"Agent sessions on http://127.0.0.1:{PORT}")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

@@ -12,6 +12,7 @@ A local page (port 7340) for Claude Code, Codex and Antigravity chats from the l
 | `state.py` | What each chat is doing, the snapshot, which notices go out, watcher loops |
 | `alerts.py` | Where a notice goes (Mac, phone, pages, the menu bar app), Mac and phone settings |
 | `startup.py` | Start at login and the menu bar icon (LaunchAgents, building Agent Sessions.app) |
+| memc.py | Optional local connection to MemConstruct. It reads Git repository identities. |
 | `web.py` | Pages, Markdown, the HTTP handler; CSS and JavaScript in `static/` |
 
 Dependencies run one way: `common` ← `harness`, `repos`, `github`, `alerts`, `startup` ← `state` ← `web` ← `sessions`. `tests/test_architecture.py` enforces it; a new module needs a layer there. Layers:
