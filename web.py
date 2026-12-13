@@ -163,7 +163,7 @@ def _rows(sessions, in_project=False, group=""):
         rows.append(
             f"<tr data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-ts='{int(s['ts'])}'>"
             f"<td class=title><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
-            f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
+            f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}<span class=memory-summary data-memory='{s['tool']}:{html.escape(s['id'])}' hidden></span></td>"
             f"<td><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
             f"<td class=muted><time title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
     return "".join(rows)

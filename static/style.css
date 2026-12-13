@@ -319,3 +319,6 @@ main:has(.settings){max-width:950px;padding-top:0}
 
 .memory-slot:not([hidden]){display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin:12px 0;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--panel);overflow-wrap:anywhere}
 .memory-slot button.alt{color:var(--ink);white-space:normal;overflow-wrap:anywhere;max-width:100%}
+
+.memory-summary:not([hidden]){display:block;white-space:normal;margin-top:3px}
+.memory-summary::before{content:"Memory · ";font-size:12px;color:var(--link)}

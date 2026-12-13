@@ -24,10 +24,19 @@
     });
     return button;
   }
-  function session(project, key) {
+  function summary(stats) {
+    const label = [stats.delivered + " delivered", stats.created + " created", stats.verified + " verified",
+      stats.candidates + " pending"].join(" · ");
+    const item = element("span", label, "muted");
+    item.title = "Counts include distinct memories from linked tasks. Verified memories are currently active. Pending memories need review.";
+    return item;
+  }
+  function session(project, key, compact) {
     const tasks = project.tasks[key] || [];
-    return [element("strong", "MemConstruct"), action("Project overview", project.overview),
-      ...tasks.map(task => action("Task " + task, project.links[task]))];
+    const stats = project.indicators[key];
+    if (compact) return stats ? [summary(stats)] : [];
+    return [element("strong", "MemConstruct"), ...(stats ? [summary(stats)] : []), action("Project overview", project.overview),
+      ...tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task]))];
   }
   function render() {
     for (const slot of document.querySelectorAll("[data-memory]")) {
@@ -35,7 +44,7 @@
       painted.set(slot, projects);
       const key = slot.dataset.memory;
       const project = Object.values(projects).find(p => Object.hasOwn(p.sessions, key));
-      const nodes = project ? session(project, key) : [];
+      const nodes = project ? session(project, key, slot.classList.contains("memory-summary")) : [];
       slot.hidden = !nodes.length;
       slot.replaceChildren(...nodes);
     }
