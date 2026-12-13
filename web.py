@@ -619,7 +619,7 @@ def index_page(group, project=""):
     if group == "overview":
         groups = overview_html(sessions, tabs, day_chats, project) + "<section class=memory-slot data-memory=overview hidden></section>"
     elif group == "usage":
-        groups = usage_html(everything)
+        groups = usage_html(everything) + "<section class=memory-slot data-memory=usage hidden></section>"
     elif group == "activity":
         groups = activity_html(sessions)
     elif group == "failed":

@@ -76,6 +76,7 @@ def metadata(sessions):
             digests[cwd] = repository_digest(cwd)
         if digests[cwd]:
             rows.append({"project": digests[cwd], "key": session["tool"] + ":" + session["id"],
+                         "tokens": session.get("tokens_today", [0])[0],
                          "files": overlaps(session), "status": "archived" if session.get("archived") else session["status"]})
         for agent in session.get("agents", []):
             child = agent["session"]

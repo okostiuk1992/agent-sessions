@@ -46,7 +46,7 @@
         action("#" + item.id + " · " + item.claim, item.link));
       return row;
     });
-    return [element("strong", "MemConstruct"), ...(stats ? [summary(stats)] : []), action("Project overview", project.overview),
+    return [element("strong", "MemConstruct"), ...(stats && !project.sessions[key].parent ? [element("span", project.sessions[key].tokens.toLocaleString() + " tokens today", "muted")] : []), ...(stats ? [summary(stats)] : []), action("Project overview", project.overview),
       ...tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task])),
       ...(suggestions.length ? [element("strong", "Verified memories for overlapping files", "memory-line"), ...suggestions] : [])];
   }
@@ -65,13 +65,30 @@
     }
     return items.length ? [element("h2", "MemConstruct · Needs attention"), ...items] : [];
   }
+  function usage() {
+    const rows = [];
+    for (const project of scoped()) {
+      for (const item of project.usage || []) {
+        const {agent, sessions, tokens, stats, pass_rate} = item;
+        const row = element("div", "", "memory-line");
+        row.append(element("strong", project.label + " · " + agent),
+          element("span", sessions + (sessions === 1 ? " chat" : " chats") + " · " + tokens.toLocaleString() + " tokens today"),
+          summary(stats), element("span", stats.passed + " passed · " + stats.failed + " failed · " +
+            (pass_rate == null ? "No verdicts" : pass_rate + "% pass rate")));
+        rows.push(row);
+      }
+    }
+    return rows.length ? [element("h2", "MemConstruct · Linked chats in the last 24 hours"),
+      element("div", "Tokens include sub-agents today. Memory counts cover linked tasks. Only tasks with verdicts contribute to the pass rate. These figures show association only.", "muted"),
+      ...rows] : [];
+  }
   function render() {
     for (const slot of document.querySelectorAll("[data-memory]")) {
       if (painted.get(slot) === projects) continue;
       painted.set(slot, projects);
       const key = slot.dataset.memory;
       const project = Object.values(projects).find(p => Object.hasOwn(p.sessions, key));
-      const nodes = key === "overview" ? attention() : project ? session(project, key, slot.classList.contains("memory-summary")) : [];
+      const nodes = key === "usage" ? usage() : key === "overview" ? attention() : project ? session(project, key, slot.classList.contains("memory-summary")) : [];
       slot.hidden = !nodes.length;
       slot.replaceChildren(...nodes);
     }
