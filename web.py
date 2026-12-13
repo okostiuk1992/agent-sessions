@@ -81,7 +81,7 @@ def open_form(s, direct=False):
             f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
             "<details class=more><summary aria-label='More actions'>•••</summary><div>"
             f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
-            + ("" if direct else review)
+            + ("" if direct or s.get("archived") else review)
             + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
                f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>{archive_label}</button>")
             + "</div></details></form>")

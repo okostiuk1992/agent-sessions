@@ -59,6 +59,13 @@ def check(test, html):
 
 
 class Pages(unittest.TestCase):
+    def test_archived_chats_have_no_review_actions(self):
+        for status, choice in (("review", None), ("idle", "later"), ("idle", "reviewed")):
+            item = chat("old", "Archived", status=status, archived=True, review_choice=choice)
+            for page in (web.open_form(item), web.session_page(item).split("</article>")[0]):
+                self.assertIn("formaction=/unarchive", page)
+                self.assertNotRegex(page, r"formaction=/(reviewed|later|reopen)")
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
