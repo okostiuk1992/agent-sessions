@@ -9,7 +9,8 @@ import shlex
 import sqlite3
 import subprocess
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
+import tempfile
 from urllib.parse import quote
 
 from common import FAILED, PROBLEMS, READ, HARNESSES, HOME, _cache, _cached, _epoch, _iso, _read_json
@@ -321,10 +322,58 @@ def link_review_runs(sessions, runs, now):
             match[2]["agents"].sort(key=lambda a: a["at"], reverse=True)
 
 
+USAGE_FILE = os.path.join(HOME, "Library", "Application Support", "Agent Sessions", "usage.json")
+
+
+def usage_key(project):
+    return hashlib.sha256(project.encode()).hexdigest() if project else "all"
+
+
+def usage_days(today):
+    return [(today - timedelta(days=i)).isoformat() for i in range(28)]
+
+
+def read_usage():
+    data = _read_json(USAGE_FILE)
+    if data is None and not os.path.exists(USAGE_FILE):
+        return {}
+    if isinstance(data, dict) and all(isinstance(row, dict) and all(
+            type(n) is int and n >= 0 for n in row.values()) for row in data.values()):
+        return data
+    raise ValueError("Cannot read usage history.")
+
+
+def record_usage(chats, today):
+    """Keep the latest observed token total for each local date and project."""
+    history = read_usage()
+    days = usage_days(today)
+    kept = {day: history[day] for day in days if day in history}
+    totals = {"all": 0}
+    for chat in chats:
+        tokens = chat["tokens_today"][0]
+        totals["all"] += tokens
+        for project in projects_of_chat(chat):
+            key = usage_key(project)
+            totals[key] = totals.get(key, 0) + tokens
+    if chats:
+        kept[days[0]] = totals
+    if kept == history:
+        return
+    folder = os.path.dirname(USAGE_FILE)
+    os.makedirs(folder, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder) as temp:
+        path = os.path.join(temp, "usage.json")
+        with open(path, "w") as out:
+            os.fchmod(out.fileno(), 0o600)
+            json.dump(kept, out)
+        os.replace(path, USAGE_FILE)
+
+
 def count_tokens_today(sessions):
     """Set s["tokens_today"]: [total, cached input] the chat and its sub-agents used on today's local date."""
     today = datetime.now().strftime("%Y-%m-%d")
     for s in sessions:
+        s["token_date"] = today
         for agent in s["agents"]:
             agent["tokens_today"] = agent["tokens"].get(today, [0, 0])[0]
         days = [s["tokens"], *(a["tokens"] for a in s["agents"])]
@@ -529,6 +578,13 @@ def watch_for_waiting(interval=5):
         try:
             everything = snapshot(refresh=True)
             prune_marks(everything, time.time())
+            today = datetime.now().date()
+            if all(s.get("token_date") == today.isoformat() for s in everything):
+                try:
+                    record_usage(everything, today)
+                    PROBLEMS.pop("usage history", None)
+                except (OSError, ValueError) as error:
+                    PROBLEMS["usage history"] = str(error)
             sessions = [s for s in everything if not s["archived"]]
             prs = _open_prs
             now = notices(sessions, prs)

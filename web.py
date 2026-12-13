@@ -567,10 +567,46 @@ def activity_html(sessions):
             f"<ol class=timeline>{''.join(rows)}</ol>")
 
 
-def usage_html(sessions):
+def usage_history(project, total):
+    today = datetime.now().date()
+    try:
+        history = state.read_usage()
+    except ValueError:
+        return "<p class=health>Cannot read usage history.</p>"
+    key = state.usage_key(project)
+    days = state.usage_days(today)
+    values = [total] + [history.get(day, {}).get(key) for day in days[1:]]
+    def chart(rows):
+        peak = max([1] + [n for _, n in rows if n is not None])
+        items = []
+        for label, n in rows:
+            value = "No data" if n is None else f"{n:,}"
+            bar = "" if n is None else f"<progress aria-label='{label} tokens' value={n} max={peak}></progress>"
+            items.append(f"<li><span>{label}</span><b>{value}</b>{bar}</li>")
+        return "<ul class=breakdown>" + "".join(items) + "</ul>"
+    weeks = []
+    for start in range(0, 28, 7):
+        known = [n for n in values[start:start+7] if n is not None]
+        label = f"{days[start+6]} – {days[start]} · {len(known)}/7 days"
+        weeks.append((label, sum(known) if known else None))
+    return ("<h2>Token history</h2><p class=muted>Each day shows the last total the app observed. "
+            "Missing days do not contribute to weekly totals.</p><div class=overview>"
+            "<section><h3>Last seven days</h3>" + chart(list(zip(days[:7], values[:7]))) +
+            "</section><section><h3>Rolling weeks</h3>" + chart(weeks) + "</section></div>")
+
+
+def usage_html(sessions, project=""):
     total = sum(s["tokens_today"][0] for s in sessions)
+    history = usage_history(project, total)
+    current = [s for s in sessions if not s["archived"]]
+    waiting = [s["ts"] for s in current if s["status"] == "waiting"]
+    finished = sum(not s["turn_open"] and s["status"] in ("review", "idle") for s in current)
+    summary = f"<p>{finished} sessions with a finished turn · {len(waiting)} waiting"
+    if waiting:
+        summary += f" · Longest wait <span data-time={int(min(waiting))}></span>"
+    summary += " · Last 24 hours, excluding archived sessions</p>"
     if not total:
-        return "<p class=muted>No session has reported token usage today.</p>"
+        return summary + "<p class=muted>No session has reported token usage today.</p>" + history
     def breakdown(title, key):
         buckets = {}
         for s in sessions:
@@ -582,11 +618,14 @@ def usage_html(sessions):
         items = []
         for name, (tokens, cached) in sorted(buckets.items(), key=lambda entry: -entry[1][0]):
             items.append(f"<li><span>{html.escape(name)}</span><b>{tokens:,}</b>"
-                         f"<small>{cached:,} cached</small><progress aria-label='Share of tokens' value={tokens} max={total}></progress></li>")
+                         f"<small>{cached:,} cached · {cached / tokens:.1%} cached share</small><progress aria-label='Share of tokens' value={tokens} max={total}></progress></li>")
         return f"<section><h2>{title}</h2><ul class=breakdown>{''.join(items)}</ul></section>"
-    return (f"<h2>{total:,} tokens today</h2><p class=muted>Reported totals include subagents and archived sessions. Cached input counts toward the total.</p>"
+    return (summary + f"<h2>{total:,} tokens today</h2><p class=muted>Reported totals include subagents and archived sessions. Cached input counts toward the total.</p>"
             "<div class=overview>" + breakdown("By agent", lambda s: HARNESSES[s["tool"]]) +
-            breakdown("By project", lambda s: _labels[project_of(s)]) + "</div>")
+            breakdown("By project", lambda s: _labels[project_of(s)]) +
+            breakdown("By session model", lambda s: ", ".join(sorted(set(s["models"]))) or "Unknown") +
+            "</div><p class=muted>Sessions with multiple models appear under their combined names. "
+            "Subagent tokens count toward the parent session.</p>" + history)
 
 
 def overview_html(sessions, tabs, day_chats, project):
@@ -711,7 +750,7 @@ def index_page(group, project=""):
     if group == "overview":
         groups = overview_html(sessions, tabs, day_chats, project)
     elif group == "usage":
-        groups = usage_html(everything) + "<section class=memory-slot data-memory=usage hidden></section>"
+        groups = usage_html(everything, project) + "<section class=memory-slot data-memory=usage hidden></section>"
     elif group == "activity":
         groups = activity_html(sessions)
     elif group == "failed":

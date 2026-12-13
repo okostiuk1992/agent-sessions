@@ -60,6 +60,10 @@ def check(test, html):
 
 class Pages(unittest.TestCase):
     def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.addCleanup(setattr, state, "USAGE_FILE", state.USAGE_FILE)
+        state.USAGE_FILE = os.path.join(temp.name, "usage.json")
         self.saved = state._snapshot, state._open_prs
         state._snapshot, state._open_prs = [dict(c) for c in SAMPLE], [(dict(PR), [SAMPLE[0]])]
 
@@ -208,6 +212,23 @@ class Pages(unittest.TestCase):
         self.assertIn("Which repo?", check(self, web.session_page(SAMPLE[2])))
         self.assertIn("Uncommitted · <code>a.py", check(self, web.session_page(SAMPLE[4])))
         self.assertIn("Subagents (1)", check(self, web.session_page(SAMPLE[0])))
+
+    def test_usage_history(self):
+        day = state.datetime.now().date()
+        for age in (29, 1, 1, 0):
+            state.record_usage(state._snapshot, day - state.timedelta(days=age))
+        data = state.read_usage()
+        self.assertEqual(len(data), 2)
+        self.assertNotIn("/nowhere", json.dumps(data))
+        self.assertNotIn("busy one", json.dumps(data))
+        page = self.tab("usage")
+        self.assertIn("5,000,000", page)
+        self.assertIn("2/7 days", page)
+        self.assertIn("80.0%", page)
+        self.assertNotIn("5,000,000", self.tab("usage", "/nowhere/web"))
+        with open(state.USAGE_FILE, "w") as out:
+            json.dump({"bad": []}, out)
+        self.assertIn("Cannot read usage history", self.tab("usage"))
 
     def test_activity_and_usage_respect_project_scope(self):
         page = self.tab("usage")

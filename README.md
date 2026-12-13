@@ -47,7 +47,7 @@ Use **Navigation** to collapse the sidebar or open the menu on a small screen.
 | Worktrees | Extra Git worktrees and cleanup commands that you can copy |
 | Today | Sessions, commits, pull requests, and tokens for each project |
 | Activity | Up to 200 recent prompts and replies from the last 24 hours |
-| Usage | Today's reported tokens and cached input by project and agent, including archived sessions |
+| Usage | Today's tokens by agent, project, and session model, plus daily and weekly totals |
 
 Press **⌘K** or **Ctrl+K** to find a page, project, or session. Session results follow the project selection.
 Use the arrow keys to select a result. Press Enter to open it.
@@ -94,6 +94,10 @@ In MemConstruct, open **Overview** and select **Connect Agent Sessions**.
 The new tab redeems a single-use ticket through the private socket. The ticket expires after 60 seconds.
 Open a new connection after you close that tab or restart Agent Sessions.
 Opening a chat from MemConstruct also authorizes the new tab. Direct visits still work without memory access.
+The watcher saves the last observed daily token totals for 28 days in `~/Library/Application Support/Agent Sessions/usage.json`.
+This file contains dates, totals, and project path hashes. It excludes prompts and session IDs.
+Days can be incomplete when the watcher stops or an agent cannot report usage.
+
 **Overview** shows project review queues. **Usage** shows tokens and task verdicts for linked chats.
 Select a session to see counts for delivered, created, verified and pending memories.
 The apps match Git worktrees by their common directory. A task link requires a matching agent and recorded session ID.

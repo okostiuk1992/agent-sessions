@@ -131,13 +131,15 @@
         const row = element("div", "", "memory-line");
         row.append(element("strong", project.label + " · " + agent),
           element("span", sessions + (sessions === 1 ? " chat" : " chats") + " · " + tokens.toLocaleString() + " tokens today"),
-          summary(stats), element("span", stats.passed + " passed · " + stats.failed + " failed · " +
+          summary(stats), element("span", stats.delivered && sessions ?
+            (stats.delivered / sessions).toFixed(1) + " distinct deliveries per linked chat (group ratio)" :
+            "No delivered memories"), element("span", stats.passed + " passed · " + stats.failed + " failed · " +
             (pass_rate == null ? "No verdicts" : pass_rate + "% pass rate")));
         rows.push(row);
       }
     }
     return rows.length ? [element("h2", "MemConstruct · Linked chats in the last 24 hours"),
-      element("div", "Today’s tokens include sub-agents in the same repository. Memory counts cover linked tasks. Only tasks with verdicts contribute to the pass rate. These figures show association only.", "muted"),
+      element("div", "Today’s tokens include sub-agents in the same repository. Memory counts cover linked tasks. The ratio divides unique delivered memories by linked chats across the group. Only tasks with verdicts contribute to the pass rate. These figures show association only.", "muted"),
       ...rows] : [];
   }
   function render() {
