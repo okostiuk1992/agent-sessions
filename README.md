@@ -57,7 +57,8 @@ Each saved filter includes the search text and applies to the selected project o
 Select a prompt to inspect its messages, subagents, and Git changes.
 Use **Full transcript** to open the session page. Press Escape to close the preview.
 **Open** resumes the session in its app. The **More actions** menu includes **Terminal**.
-**Open** and **Reviewed** clear the review request until the agent does more work.
+Opening a session leaves its review pending. Select **Mark reviewed** to clear the request until the agent does more work.
+Select **Review later** to move the session to the deferred list. Use **Reopen review** in All to restore a request.
 **Hide locally** hides a session only in Agent Sessions. **Archive in Codex** requests a Codex archive.
 If the Codex command fails, Agent Sessions hides the session locally.
 

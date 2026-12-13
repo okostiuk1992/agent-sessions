@@ -532,6 +532,16 @@ class Reviewed(unittest.TestCase):
         state.apply_reviewed([later], now)
         self.assertEqual((later["status"], later["detail"]), ("review", "Ready again"))
 
+    def test_defer_and_reopen(self):
+        chat = dict(tool="claude", id="pending", ts=time.time(), status="review")
+        state.mark_reviewed(chat, "later")
+        copy = chat.copy()
+        state.apply_reviewed([copy], time.time())
+        self.assertEqual(copy["review_choice"], "later")
+        state.mark_reviewed(copy, "reopen")
+        state.apply_reviewed([chat], time.time())
+        self.assertEqual(chat["status"], "review")
+
     def test_marks_of_chats_gone_for_a_day_are_forgotten(self):
         state._save_reviewed({"claude:old": time.time() - state.RECENT - 60, "claude:here": 0})
         state.prune_marks([{"tool": "claude", "id": "here"}], time.time())

@@ -72,7 +72,7 @@ class Pages(unittest.TestCase):
 
     def test_every_tab_renders(self):
         expect = {"active": ["busy one", "asks one", "reviewer"], "all": ["busy one", "ready one", "unpushed one"],
-                  "waiting": ["asks one", "Which repo?", "class=since"], "review": ["ready one", "Reviewed"],
+                  "waiting": ["asks one", "Which repo?", "class=since"], "review": ["ready one", "Mark reviewed", "Review later"],
                   "work": ["unpushed one", "1 uncommitted"], "prs": ["Fix &lt;it&gt;", "checks failing", "changes requested"],
                   "archived": ["hidden one", "Unarchive"]}
         for group, words in expect.items():

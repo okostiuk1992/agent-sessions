@@ -1,5 +1,5 @@
 // Agent sessions in the menu bar: how many chats wait for you, and the chats to look at.
-// It polls the local page's /summary every 5 s. A chat opens in its own app (and counts as reviewed);
+// It polls the local page's /summary every 5 s. A chat opens in its own app;
 // with ⌥ (Option) held, its page opens in the browser. Opening the app yourself opens the page.
 // Built by the page's Settings (Startup card) into /Applications/Agent Sessions.app: state.build_menu_bar_app.
 import AppKit
@@ -280,7 +280,7 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         send("reviewed", tool: chat.tool, id: chat.id)
     }
 
-    /// The page's Open button: the chat in its harness's own app (Terminal when the app cannot show it), marked reviewed.
+    /// The page's Open button: the chat in its harness's own app (Terminal when the app cannot show it).
     func openInApp(tool: String, id: String) {
         send("open", tool: tool, id: id)
     }

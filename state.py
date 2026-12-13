@@ -52,7 +52,7 @@ def prune_marks(sessions, now):
     present = {f"{s['tool']}:{s['id']}" for s in sessions}
     for read, save in ((hidden, _save_hidden), (reviewed, _save_reviewed)):
         marks = read()
-        kept = {k: at for k, at in marks.items() if k in present or now - at <= RECENT}
+        kept = {k: at for k, at in marks.items() if k.removeprefix("later:") in present or now - at <= RECENT}
         if kept != marks:
             save(kept)
 
@@ -61,7 +61,7 @@ REVIEWED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "review
 
 
 def reviewed():
-    """Chats you marked reviewed (or opened), "tool:id" -> the chat's last
+    """Chats you marked reviewed or deferred, "tool:id" -> the chat's last
     activity then. Ready for review stays cleared until it has newer activity."""
     return _read_json(REVIEWED_FILE) or {}
 
@@ -71,9 +71,15 @@ def _save_reviewed(marks):
         json.dump(dict(sorted(marks.items())), f, indent=0)
 
 
-def mark_reviewed(s):
+def mark_reviewed(s, decision="reviewed"):
+    key = f"{s['tool']}:{s['id']}"
     marks = reviewed()
-    marks[f"{s['tool']}:{s['id']}"] = s["ts"]
+    marks.pop(key, None)
+    marks.pop("later:" + key, None)
+    if decision == "reviewed":
+        marks[key] = s["ts"]
+    elif decision == "later":
+        marks["later:" + key] = s["ts"]
     _save_reviewed(marks)
 
 
@@ -81,8 +87,15 @@ def apply_reviewed(sessions, now):
     """Clear Ready for review on chats with nothing new since you marked them."""
     marks = reviewed()
     for s in sessions:
-        if s["status"] == "review" and marks.get(f"{s['tool']}:{s['id']}", -1) >= s["ts"]:
-            s["status"], s["detail"] = "idle", ""
+        key = f"{s['tool']}:{s['id']}"
+        s.pop("review_choice", None)
+        if s["status"] != "review":
+            continue
+        for prefix, choice in (("", "reviewed"), ("later:", "later")):
+            if marks.get(prefix + key, -1) >= s["ts"]:
+                s["review_choice"] = choice
+                s["status"], s["detail"] = "idle", ""
+                break
 
 
 def archive(s):
@@ -559,7 +572,7 @@ def watch_prs(interval=30):
 
 def chat_version(s):
     """A digest of what a chat's page shows: its messages and status."""
-    shown = [s["messages"], s["status"], s["detail"], s["question"], s["archived"],
+    shown = [s.get("review_choice"), s["messages"], s["status"], s["detail"], s["question"], s["archived"],
              s.get("work"), s.get("overlap")]
     return hashlib.sha1(json.dumps(shown, default=str).encode()).hexdigest()[:16]
 
@@ -572,7 +585,7 @@ def transcript_version(sub):
 def version():
     """A digest of what the page shows, so an open page reloads only when it changes."""
     shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"], len(s["messages"]),
-              s["models"], s["tokens_today"], s["status"], s["detail"], s["question"],
+              s["models"], s["tokens_today"], s.get("review_choice"), s["status"], s["detail"], s["question"],
               s["children"], s["archived"], s["overlap"], [c["key"] for c in s["shared"]],
               [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]

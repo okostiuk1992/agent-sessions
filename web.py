@@ -69,12 +69,19 @@ def open_form(s):
     hidden = (f"<input type=hidden name=tool value={html.escape(s['tool'])}>"
               f"<input type=hidden name=id value='{html.escape(s['id'])}'>")
     archive_label = "Archive in Codex" if s["tool"] == "codex" else "Hide locally"
+    review = ""
+    if s["status"] == "review":
+        review = '<button formaction=/reviewed class=alt>Mark reviewed</button><button formaction=/later class=alt>Review later</button>'
+    elif s.get("review_choice"):
+        review = '<button formaction=/reopen class=alt>Reopen review</button>'
+        if s["review_choice"] == "later":
+            review += '<button formaction=/reviewed class=alt>Mark reviewed</button>'
+    hidden += f"<input type=hidden name=stamp value='{s.get('ts',0)}'>"
     return (f"<form method=post action=/open class=open>{hidden}"
             f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
             "<details class=more><summary aria-label='More actions'>•••</summary><div>"
             f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
-            + (f"<button formaction=/reviewed class=alt title='Clear it from Ready for review until the agent does more"
-               f" (opening it does this too)'>Reviewed</button>" if s["status"] == "review" else "")
+            + review
             + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
                f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>{archive_label}</button>")
             + "</div></details></form>")
@@ -142,6 +149,8 @@ def _rows(sessions, in_project=False, group=""):
             wait += "<span class=stall title='The turn never finished and nothing has been written for 10 minutes'>Stalled</span>"
         if s["status"] == "review" and group != "review":
             wait += f"<span class=review title='{html.escape(s['detail'], quote=True)}'>Ready for review</span>"
+        if s.get("review_choice"):
+            wait += "<span>Review later</span> " if s["review_choice"] == "later" else "<span>Reviewed</span> "
         question = (f"<div class=question title='{html.escape(s['question'], quote=True)}'>{html.escape(s['question'])}</div>"
                     if s["status"] == "waiting" and s["question"] else "")
         labels = "".join(_work_badge(w) for w in s["work"])
@@ -293,6 +302,7 @@ LISTS = {
     "overlap": ("File overlaps", lambda s: s["overlap"], by_project, "No sessions edited the same files with outstanding changes."),
     "all": ("All", lambda s: True, None, "No chats in the last 24 hours."),
     "waiting": ("Waiting", lambda s: s["status"] == "waiting", by_project, "No chat is waiting for you."),
+    "later": ("Review later", lambda s: s.get("review_choice") == "later", by_project, "No deferred reviews."),
     "review": ("Ready for review", lambda s: s["status"] == "review", by_project,
                "No chat is ready for review. Claude chats from the desktop app land here when their latest turn finishes with work to look at."),
     "work": ("Not pushed", lambda s: s["work"], work_projects,
@@ -300,7 +310,7 @@ LISTS = {
 }
 
 
-EMPTY_FILTERED = {"activity": "session activity", "usage": "reported tokens today", "stalled": "stalled sessions", "working": "working sessions", "overlap": "file overlaps", "failed": "failed checks", "today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+EMPTY_FILTERED = {"later": "deferred reviews", "activity": "session activity", "usage": "reported tokens today", "stalled": "stalled sessions", "working": "working sessions", "overlap": "file overlaps", "failed": "failed checks", "today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
                   "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
 
 
@@ -459,6 +469,7 @@ ICONS = {
     "active": "M2 12h5l3-9 4 18 3-9h5",
     "all": "M3 4h18v13H9l-6 4z M7 9h10M7 13h6",
     "waiting": "M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
+    "later": "M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
     "review": "M5 3h14v18H5z M8 12l3 3 5-6",
     "work": "M12 16V3L6 9m6-6 6 6 M4 15v6h16v-6",
     "prs": "M5 7v10M19 17v-6q0-6-6-6h-2l3-3m-3 3 3 3 M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M7 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
@@ -468,7 +479,7 @@ ICONS = {
     "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z",
     "menu": "M3 4h18v16H3zM9 4v16",
 }
-SECTIONS = {"Workspace": ("overview", "active", "all", "archived"), "Needs attention": ("waiting", "review", "stalled"),
+SECTIONS = {"Workspace": ("overview", "active", "all", "archived"), "Needs attention": ("waiting", "review", "later", "stalled"),
             "Development": ("work", "overlap", "prs", "worktrees"), "Insights": ("today", "activity", "usage"), "System": ("settings",)}
 
 
@@ -870,7 +881,7 @@ def session_page(s, open_turns=3, parent=None, agent=None):
     key = html.escape(s["tool"] + ":" + (agent["id"] if parent else s["id"]))
     review = " data-review" if not parent and s["status"] == "review" and not s["archived"] else ""
     changes = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s.get("work", []))
-    actions += f"<section class=memory-slot data-memory='{key}' data-changes='{changes}'{review} hidden></section>"
+    actions += f"<section class=memory-slot data-memory='{key}' data-stamp='{s.get('ts',0)}' data-changes='{changes}'{review} hidden></section>"
     body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
@@ -988,11 +999,17 @@ class Handler(BaseHTTPRequestHandler):
             set_hidden(f"{s['tool']}:{s['id']}", False)
             snapshot(refresh=True)
             return self._send(303, "", headers=back)
-        if self.path not in ("/open", "/reviewed"):
+        if self.path not in ("/open", "/reviewed", "/later", "/reopen"):
             return self._send(404, "not found", "text/plain")
-        # Opening a chat means you look at it: it counts as reviewed too.
-        mark_reviewed(s)
-        if self.path == "/open":
+        if self.path != "/open":
+            if "stamp" in form and form["stamp"] != str(s["ts"]):
+                return self._send(409, "The session changed. Refresh before reviewing.", "text/plain")
+            if self.path == "/reopen" and not s.get("review_choice"):
+                return self._send(409, "Review changed. Refresh the session.", "text/plain")
+            if self.path != "/reopen" and s["status"] != "review" and s.get("review_choice") != "later":
+                return self._send(409, "Review changed. Refresh the session.", "text/plain")
+            mark_reviewed(s, self.path[1:])
+        else:
             # Prefer the harness's own app; use Terminal when asked, or when the app cannot show this chat.
             if form.get("where") == "terminal" or not open_in_app(s):
                 open_in_terminal(resume_command(s))
