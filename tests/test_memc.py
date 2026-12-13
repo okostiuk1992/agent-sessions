@@ -66,6 +66,31 @@ class ConnectionTests(unittest.TestCase):
             memc.refresh(lambda: [])
         self.assertEqual(memc.projects(), {})
 
+    def test_requests_for_another_host_are_refused(self):
+        from http.client import HTTPConnection
+        from http.server import HTTPServer
+        from threading import Thread
+        import web
+        with HTTPServer(("127.0.0.1", 0), web.Handler) as server, patch.object(web, "PORT", server.server_port), \
+                patch.object(web, "summarize_status", return_value={}) as read:
+            Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                def status(method, host):
+                    client = HTTPConnection("127.0.0.1", web.PORT, timeout=3)
+                    client.request(method, "/summary", headers={"Host": host, "Origin": f"http://127.0.0.1:{web.PORT}"})
+                    response = client.getresponse()
+                    response.read()
+                    client.close()
+                    return response.status
+                for host in ("evil.example", f"evil.example:{web.PORT}", f"127.0.0.1.evil.example:{web.PORT}", ""):
+                    self.assertEqual(status("GET", host), 403, host)
+                    self.assertEqual(status("POST", host), 403, host)
+                read.assert_not_called()
+                for host in (f"127.0.0.1:{web.PORT}", f"localhost:{web.PORT}"):
+                    self.assertEqual(status("GET", host), 200, host)
+            finally:
+                server.shutdown()
+
     def test_local_actions_require_the_page_origin(self):
         from http.client import HTTPConnection
         from http.server import HTTPServer

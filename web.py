@@ -848,7 +848,16 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass  # best effort: the browser moved on (a reload, or an app opening) before the answer arrived
 
+    def _refuse_foreign_host(self):
+        """Refuse a request addressed to another name: a site that points its own name at this Mac (DNS rebinding) could read chats."""
+        if self.headers.get("Host", "") in (f"127.0.0.1:{PORT}", f"localhost:{PORT}"):
+            return False
+        self._send(403, "forbidden", "text/plain")
+        return True
+
     def do_GET(self):
+        if self._refuse_foreign_host():
+            return
         url = urlparse(self.path)
         qs = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/":
@@ -884,6 +893,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, "not found", "text/plain")
 
     def do_POST(self):
+        if self._refuse_foreign_host():
+            return
         # Only this page may open sessions or change settings: refuse requests from other sites.
         origin = self.headers.get("Origin", "")
         if origin not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
