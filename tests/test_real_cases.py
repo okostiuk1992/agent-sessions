@@ -179,6 +179,11 @@ class RealCases(unittest.TestCase):
         self.assertEqual(self.status("claude:claude-bg-review"), ("idle", ""))
         self.assertEqual(self.status("claude:claude-bg-review-done"), ("review", "Finished: 1 file changed since your last message"))
 
+    def test_review_held_while_a_background_command_runs(self):
+        # The turn ended, but its test run goes on: the chat will continue when it ends. A stopped command sends no notification.
+        self.assertEqual(self.status("claude:claude-bg-script"), ("idle", ""))
+        self.assertEqual(self.status("claude:claude-bg-script-stopped"), ("review", "Finished: 1 file changed since your last message"))
+
     def test_desktop_review_held_while_its_side_session_works(self):
         self.assertEqual(self.status("claude:claude-side"), ("active", ""))
         self.assertEqual((self.chats["claude:claude-parent"]["status"], self.chats["claude:claude-parent"]["children"]), ("idle", 1))
