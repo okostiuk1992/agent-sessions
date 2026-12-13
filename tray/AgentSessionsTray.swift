@@ -176,8 +176,80 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         menu.addItem(action("Open Agent sessions", #selector(openPage), key: "o"))
         menu.addItem(action("Settings…", #selector(openSettings), key: ","))
         menu.addItem(.separator())
+        if updating {
+            menu.addItem(withTitle: "Checking for updates…", action: nil, keyEquivalent: "")
+        } else {
+            menu.addItem(action("Check for Updates", #selector(checkForUpdates)))
+            menu.addItem(action("Restart to Update", #selector(restartToUpdate)))
+        }
+        menu.addItem(.separator())
         menu.addItem(action("Quit the menu bar icon", #selector(quit), key: "q"))
         item.menu = menu
+    }
+
+    private var updating = false
+
+    @objc func checkForUpdates() { runUpdate() }
+    @objc func restartToUpdate() { runUpdate(confirm: true) }
+
+    private func runUpdate(confirm: Bool = false, target: String? = nil) {
+        guard !updating else { return }
+        guard let script = Bundle.main.path(forResource: "update", ofType: "sh"),
+              let root = Bundle.main.infoDictionary?["Checkout"] as? String,
+              let revision = Bundle.main.infoDictionary?["Revision"] as? String,
+              let runtime = Bundle.main.infoDictionary?["PythonPath"] as? String else {
+            notifyUpdate("Reinstall Agent Sessions to enable updates.")
+            return
+        }
+        updating = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let job = Process(), pipe = Pipe()
+            job.executableURL = URL(fileURLWithPath: "/bin/sh")
+            job.arguments = [script, target == nil ? "check" : "apply", root, target ?? "", runtime]
+            job.standardOutput = pipe
+            job.standardInput = FileHandle.nullDevice
+            let result: String
+            let success: Bool
+            do {
+                try job.run()
+                let output = pipe.fileHandleForReading.readDataToEndOfFile()
+                job.waitUntilExit()
+                result = String(decoding: output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                success = job.terminationStatus == 0
+            } catch {
+                DispatchQueue.main.async {
+                    self.updating = false
+                    self.notifyUpdate(error.localizedDescription)
+                }
+                return
+            }
+            DispatchQueue.main.async {
+                self.updating = false
+                if !success {
+                    self.notifyUpdate(result.isEmpty ? "Cannot update Agent Sessions. Check the installation." : result)
+                } else if target != nil {
+                    NSApp.terminate(nil)
+                } else if result == revision {
+                    self.notifyUpdate("Agent Sessions is up to date (\(revision.prefix(8))).")
+                } else {
+                    let alert = NSAlert()
+                    alert.messageText = "An update is available for Agent Sessions."
+                    alert.informativeText = "Installed: \(revision.prefix(8))\nAvailable: \(result.prefix(8))\n\nThe app will update main and restart the menu bar and local server."
+                    alert.addButton(withTitle: "Restart to Update")
+                    alert.addButton(withTitle: "Later")
+                    if !confirm { alert.buttons[0].keyEquivalent = "" }
+                    NSApp.activate(ignoringOtherApps: true)
+                    if alert.runModal() == .alertFirstButtonReturn { self.runUpdate(target: result) }
+                }
+            }
+        }
+    }
+
+    private func notifyUpdate(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 
     func action(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem {

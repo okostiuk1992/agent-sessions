@@ -5,6 +5,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from common import HOME
 
@@ -12,6 +13,7 @@ from common import HOME
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVER_LABEL, TRAY_LABEL = "local.agent-sessions.server", "local.agent-sessions.tray"
 TRAY_SOURCE = os.path.join(HERE, "tray", "AgentSessionsTray.swift")
+TRAY_UPDATE = os.path.join(HERE, "tray", "update.sh")
 TRAY_ICON = os.path.join(HERE, "tray", "AppIcon.icns")  # drawn by tray/make_icon.swift
 TRAY_BUNDLE = "/Applications/Agent Sessions.app"  # an app, so it shows in Applications and in System Settings → Menu Bar
 TRAY_APP = os.path.join(TRAY_BUNDLE, "Contents", "MacOS", "AgentSessions")
@@ -57,7 +59,7 @@ def set_menu_bar_icon(on):
         if os.path.exists(_launch_agent(TRAY_LABEL)):
             os.remove(_launch_agent(TRAY_LABEL))
         return ""
-    if not os.path.exists(TRAY_APP) or os.path.getmtime(TRAY_APP) < max(os.path.getmtime(TRAY_SOURCE), os.path.getmtime(TRAY_ICON)):
+    if not os.path.exists(TRAY_APP) or os.path.getmtime(TRAY_APP) < max(map(os.path.getmtime, (TRAY_SOURCE, TRAY_ICON, TRAY_UPDATE))):
         error = build_menu_bar_app()
         if error:
             return error
@@ -67,18 +69,55 @@ def set_menu_bar_icon(on):
     return "" if started.returncode == 0 else f"Saved for the next login, but it did not start now: {started.stderr.strip()}"
 
 
-def build_menu_bar_app():
-    """Build Agent Sessions.app in /Applications from tray/AgentSessionsTray.swift:
-    an Info.plist that keeps it out of the Dock (LSUIElement), its icon, the
-    compiled program, and an ad-hoc signature. Returns what went wrong, or ""."""
-    os.makedirs(os.path.dirname(TRAY_APP), exist_ok=True)
-    os.makedirs(os.path.join(TRAY_BUNDLE, "Contents", "Resources"), exist_ok=True)
-    shutil.copyfile(TRAY_ICON, os.path.join(TRAY_BUNDLE, "Contents", "Resources", "AppIcon.icns"))
-    with open(os.path.join(TRAY_BUNDLE, "Contents", "Info.plist"), "wb") as f:
-        plistlib.dump({"CFBundleIdentifier": TRAY_LABEL, "CFBundleName": "Agent Sessions", "CFBundleDisplayName": "Agent Sessions",
+def update_menu_bar_app():
+    """Rebuild the app and preserve the login preference."""
+    def restart():
+        if read_startup()["tray"]:
+            return set_menu_bar_icon(True)
+        result = subprocess.run(["open", TRAY_BUNDLE], capture_output=True, text=True)
+        return "" if not result.returncode else result.stderr.strip() or "Cannot open Agent Sessions."
+
+    return build_menu_bar_app(restart)
+
+
+def build_menu_bar_app(restart=None):
+    """Sign the replacement before moving the installed app."""
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(TRAY_BUNDLE)) as folder:
+        bundle = os.path.join(folder, "Agent Sessions.app")
+        error = compile_menu_bar_app(bundle)
+        if error:
+            return error
+        backup = folder + ".previous"
+        if os.path.exists(TRAY_BUNDLE):
+            os.rename(TRAY_BUNDLE, backup)
+        installed = False
+        try:
+            os.rename(bundle, TRAY_BUNDLE)
+            error = restart() if restart else ""
+            installed = not error
+        finally:
+            if not installed and os.path.exists(backup):
+                if os.path.exists(TRAY_BUNDLE):
+                    os.rename(TRAY_BUNDLE, bundle)
+                os.rename(backup, TRAY_BUNDLE)
+        if os.path.exists(backup):
+            shutil.rmtree(backup)
+        return error
+
+
+def compile_menu_bar_app(bundle):
+    executable = os.path.join(bundle, "Contents", "MacOS", "AgentSessions")
+    os.makedirs(os.path.dirname(executable), exist_ok=True)
+    os.makedirs(os.path.join(bundle, "Contents", "Resources"), exist_ok=True)
+    shutil.copyfile(TRAY_UPDATE, os.path.join(bundle, "Contents", "Resources", "update.sh"))
+    revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=HERE, capture_output=True, text=True)
+    shutil.copyfile(TRAY_ICON, os.path.join(bundle, "Contents", "Resources", "AppIcon.icns"))
+    with open(os.path.join(bundle, "Contents", "Info.plist"), "wb") as f:
+        plistlib.dump({"Checkout": HERE, "Revision": revision.stdout.strip() or "unknown", "PythonPath": sys.executable,
+                       "CFBundleIdentifier": TRAY_LABEL, "CFBundleName": "Agent Sessions", "CFBundleDisplayName": "Agent Sessions",
                        "CFBundleExecutable": "AgentSessions", "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0",
                        "CFBundleVersion": "1", "CFBundleIconFile": "AppIcon", "LSUIElement": True, "LSMinimumSystemVersion": "13.0"}, f)
-    for step in (["swiftc", "-O", TRAY_SOURCE, "-o", TRAY_APP], ["codesign", "--force", "--sign", "-", TRAY_BUNDLE]):
+    for step in (["swiftc", "-O", TRAY_SOURCE, "-o", executable], ["codesign", "--force", "--sign", "-", bundle]):
         done = subprocess.run(step, capture_output=True, text=True, timeout=600)
         if done.returncode:
             return f"Could not build the menu bar app ({step[0]}): {(done.stderr.strip().splitlines() or ['failed'])[-1]}"
