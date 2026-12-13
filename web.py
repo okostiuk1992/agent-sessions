@@ -47,7 +47,7 @@ with open(os.path.join(STATIC, "collapse.js")) as _f:
 
 
 def page(title, body):
-    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title><style>{CSS}</style>{STORED_JS}</head><body><main>{body}</main>{NOTIFY_JS}</body></html>"
+    return f"<!DOCTYPE html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{html.escape(title)}</title>{STORED_JS}<script>document.documentElement.dataset.theme=stored(localStorage,'theme','system')</script><style>{CSS}</style></head><body><main>{body}</main>{NOTIFY_JS}</body></html>"
 
 
 ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on this page (Claude Code has no archive command)",
@@ -399,6 +399,49 @@ def settings_page(qs):
     return page("Settings", body)
 
 
+ICONS = {
+    "active": "M2 12h5l3-9 4 18 3-9h5",
+    "all": "M3 4h18v13H9l-6 4z M7 9h10M7 13h6",
+    "waiting": "M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
+    "review": "M5 3h14v18H5z M8 12l3 3 5-6",
+    "work": "M12 16V3L6 9m6-6 6 6 M4 15v6h16v-6",
+    "prs": "M5 7v10M19 17v-6q0-6-6-6h-2l3-3m-3 3 3 3 M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M7 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M21 19a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+    "worktrees": "M3 5h7l2 3h9v12H3z",
+    "today": "M3 5h18v16H3zM3 10h18M8 3v4M16 3v4",
+    "archived": "M3 4h18v5H3zM5 9v11h14V9M10 13h4",
+    "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z",
+    "menu": "M3 4h18v16H3zM9 4v16",
+}
+SECTIONS = {"Workspace": ("active", "all", "archived"), "Needs attention": ("waiting", "review"),
+            "Development": ("work", "prs", "worktrees"), "Insights": ("today",), "System": ("settings",)}
+
+
+def icon(key):
+    return f"<svg viewBox='0 0 24 24' aria-hidden=true><path d='{ICONS[key]}'></path></svg>"
+
+
+def navigation(tabs, group):
+    entries = {key: (label, n) for key, label, n in tabs}
+    entries["settings"] = ("Settings", None)
+    links = []
+    for section, keys in SECTIONS.items():
+        links.append(f"<strong>{section}</strong>")
+        for key in keys:
+            if key not in entries:
+                continue
+            label, n = entries[key]
+            url = "/settings" if key == "settings" else f"/?g={key}"
+            current = " aria-current=page" if key == group else ""
+            style = f"'badge b-{key}'" if key in ("waiting", "review", "stalled") and n else "muted"
+            count = f" <span class={style}>{n}</span>" if n is not None else ""
+            links.append(f"<a class=tab title='{label}' href='{url}'{current}>{icon(key)}<span>{label}{count}</span></a>")
+    return "".join(links)
+
+
+THEME = """<select id=theme aria-label="Color theme"><option value=system>System</option>
+<option value=light>Light</option><option value=dark>Dark</option></select>"""
+
+
 def index_page(group, project=""):
     everything = snapshot()
     all_projects = rank_projects(everything)
@@ -423,9 +466,8 @@ def index_page(group, project=""):
         tabs.append(("worktrees", "Worktrees", sum(t["status"] == "safe" for _, t in trees)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
-    # Waiting and Ready for review stand out with a coloured badge while they hold chats.
-    count = lambda k, n: f"<span class='badge b-{k}'>{n}</span>" if k in ("waiting", "review") and n else f"<span class=muted>{n}</span>"
-    nav = "".join(f"<a class='tab{' on' if k == group else ''}' href='/?g={k}'>{label} {count(k, n)}</a>" for k, label, n in tabs)
+    nav = navigation(tabs, group)
+    heading = next(label for key, label, _ in tabs if key == group)
     if group == "active":
         groups = (_group("Waiting for you", [s for s in sessions if s["status"] == "waiting"], "waiting")
                   + _group("Stalled", [s for s in sessions if s["status"] == "stalled"], "stalled")
@@ -453,7 +495,7 @@ def index_page(group, project=""):
     more = [(n, _labels[n]) for n in all_projects if n not in shown_projects]
     if more:
         options += f"<option value=__more>More projects… ({len(more)})</option>"
-    picker = (f"<select id=proj title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
+    picker = (f"<select id=proj aria-label=Project title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
               f"<option value=''>All projects</option>{options}</select>")
     # Tokens used today per harness, by the chats on the page (archived ones too): their cost is spent either way.
     today = {name: sum(s["tokens_today"][0] for s in everything if s["tool"] == tool) for tool, name in HARNESSES.items()}
@@ -462,10 +504,13 @@ def index_page(group, project=""):
     # A source the page cannot read: say so, rather than silently showing less.
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
                      f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
-    body = f"""<header class=top><h1>Agent sessions <span class=muted>last 24 hours</span></h1>{usage}{picker}<a class=gear href=/settings title=Settings>⚙</a></header>{health}
-<nav class=tabs data-version='{version()}'>{nav}</nav>
-<div class=bar><input id=q placeholder="Search prompts, projects, models" autofocus>{COLLAPSE[0]}</div>
-{groups}
+    body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
+<span id=live role=status>Live</span>{picker}{THEME}</header>
+<div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
+<button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
+<section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
+<div class=bar><input type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
+<div id=results>{groups}</div></section></div>
 <script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
 

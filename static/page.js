@@ -23,3 +23,25 @@ for(const a of document.querySelectorAll('[data-reset]'))a.addEventListener('cli
 // "· 12 min" after each waiting reason, kept current.
 const ago=t=>{const m=Math.floor((Date.now()/1000-t)/60);return m<1?'just now':m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min';};
 const tick=()=>{for(const e of document.querySelectorAll('.since'))e.textContent=' · '+ago(+e.dataset.t);};tick();setInterval(tick,30000);
+
+const byId = id => document.getElementById(id);
+const theme = byId('theme');
+theme.value = ['light','dark'].includes(document.documentElement.dataset.theme) ? document.documentElement.dataset.theme : 'system';
+theme.onchange = () => {
+  document.documentElement.dataset.theme = theme.value;
+  localStorage.setItem('theme', JSON.stringify(theme.value));
+};
+const narrow = matchMedia('(max-width: 900px)');
+function showMenu(expanded) {
+  document.querySelector('.workspace').classList.toggle('compact', !expanded);
+  byId('menu').setAttribute('aria-expanded', expanded);
+  byId('menu').title = expanded ? 'Collapse navigation' : 'Expand navigation';
+}
+function resetMenu() { showMenu(!narrow.matches && !stored(localStorage, 'compact', false)); }
+resetMenu();
+narrow.addEventListener('change', resetMenu);
+byId('menu').onclick = () => {
+  const expand = byId('menu').getAttribute('aria-expanded') !== 'true';
+  showMenu(expand);
+  if (!narrow.matches) localStorage.setItem('compact', JSON.stringify(!expand));
+};
