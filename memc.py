@@ -98,20 +98,20 @@ def metadata(sessions):
             rows.append(parent)
         for agent in session.get("agents", []):
             child = agent["session"]
-            if not child and not agent["log"]:
+            if not child:
                 continue
-            folder = memory_folder(child) if child else cwd
+            folder = memory_folder(child) or cwd
             if folder not in digests:
                 digests[folder] = repository_digest(folder)
+            if parent and digests[folder] != digests[cwd]:
+                parent["tokens"] -= agent["tokens_today"]
             if digests[folder]:
-                tool = child["tool"] if child else session["tool"]
+                tool = child["tool"]
                 row = {"project": digests[folder], "key": tool + ":" + agent["id"],
                        "parent": session["tool"] + ":" + session["id"],
                        "status": "active" if agent["running"] else "idle"}
                 if digests[folder] != digests[cwd]:
                     row["tokens"] = agent["tokens_today"]
-                    if parent:
-                        parent["tokens"] -= row["tokens"]
                 rows.append(row)
     return rows
 
@@ -151,7 +151,7 @@ def refresh(snapshot):
         for agent in s.get("agents", []):
             child = agent["session"]
             if child:
-                folders[child["tool"] + ":" + agent["id"]] = memory_folder(child)
+                folders[child["tool"] + ":" + agent["id"]] = memory_folder(child) or memory_folder(s)
     expected = {}
     for row in rows:
         expected.setdefault(row["project"], set()).add(row["key"])

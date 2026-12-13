@@ -230,7 +230,7 @@ def attach_agents(sessions, children, now):
     for s in sessions:
         s["agents"] = []
         if s["tool"] == "claude":  # the last day's; one still unfinished and written to lately runs
-            s["agents"] = [{**a, "running": not a["finished"] and now - a["at"] <= STALE, "session": None}
+            s["agents"] = [{**a, "running": not a["finished"] and now - a["at"] <= STALE}
                            for a in claude_agents(s) if now - a["at"] <= RECENT]
     for c in children:
         if c["parent"] in by_id:

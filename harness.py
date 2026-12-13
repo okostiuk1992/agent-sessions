@@ -177,7 +177,7 @@ def parse_claude(path, sidechain=False):
         cwd = d.get("cwd")
         if isinstance(cwd, str) and cwd and "\0" not in cwd:
             s["cwd"] = cwd
-            if not d.get("isSidechain"):
+            if sidechain or not d.get("isSidechain"):
                 s.setdefault("launch_cwd", cwd)
         if d.get("isSidechain") and not sidechain:
             continue
@@ -459,11 +459,15 @@ def claude_agents(s):
     for meta_path in glob.glob(os.path.join(s["path"][:-len(".jsonl")], "subagents", "*.meta.json")):
         meta = _cached(meta_path, _load_json, "Claude Code") or {}  # unreadable: recorded, and listed without its name and task
         log = meta_path[:-len(".meta.json")] + ".jsonl"
-        at = os.path.getmtime(log if os.path.exists(log) else meta_path)
+        child_id = os.path.basename(log)[len("agent-"):-len(".jsonl")]
+        if not os.path.exists(log):
+            log = ""
+        at = os.path.getmtime(log or meta_path)
+        child = _cached(log, functools.partial(parse_claude, sidechain=True), "Claude Code") if log else None
         agents.append({"name": meta.get("agentType") or "agent", "task": meta.get("description") or "",
                        "finished": meta.get("finished") is True, "at": at,
-                       "id": os.path.basename(log)[len("agent-"):-len(".jsonl")], "log": log if os.path.exists(log) else "",
-                       "tokens": (_cached(log, functools.partial(parse_claude, sidechain=True), "Claude Code") or {}).get("tokens", {}) if os.path.exists(log) else {}})
+                       "id": child_id, "log": log,
+                       "session": child, "tokens": child["tokens"] if child else {}})
     return agents
 
 

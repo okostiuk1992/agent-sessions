@@ -119,11 +119,11 @@ class ConnectionTests(unittest.TestCase):
         def child(folder, n):
             return dict(id=folder, session=dict(cwd=folder, tool="codex"), running=False, tokens={today:[n,0]})
         chat=dict(cwd="main", id="sid", tool="claude", status="active", tokens={today:[10,0]},
-                  agents=[child("main",5),child("other",19)])
+                  agents=[child("main",5),child("other",19),child("outside",7)])
         state.count_tokens_today([chat])
-        with patch.object(memc,"repository_digest",side_effect=lambda folder: folder):
+        with patch.object(memc,"repository_digest",side_effect=lambda folder: None if folder=="outside" else folder):
             rows=memc.metadata([chat])
-        self.assertEqual(chat["tokens_today"],[34,0])
+        self.assertEqual(chat["tokens_today"],[41,0])
         self.assertEqual([row.get("tokens",0) for row in rows],[15,0,19])
 
     def test_claude_links_to_launch_repository_after_directory_change(self):
@@ -209,3 +209,23 @@ class ConnectionTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 memc.exchange("socket",sessions=[])
             self.assertEqual(json.loads(sock.sendall.call_args.args[0])["version"],2)
+
+    def test_claude_child_uses_its_own_first_folder(self):
+        import json
+        import state
+        import time
+        from datetime import datetime
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root)/"parent"/"subagents"
+            folder.mkdir(parents=True)
+            (folder/"agent-child.meta.json").write_text("{}")
+            (folder/"agent-child.jsonl").write_text("\n".join(json.dumps(dict(
+                type="assistant",cwd=cwd,isSidechain=True,timestamp=datetime.now().isoformat(),
+                message={"id":cwd,"usage":{"output_tokens":5}})) for cwd in ["/other","/parent"]))
+            chat = dict(tool="claude",id="parent",cwd="/parent",path=root+"/parent.jsonl",tokens={},status="idle")
+            state.attach_agents([chat],[],time.time())
+            state.count_tokens_today([chat])
+            with patch.object(memc,"repository_digest",side_effect=str):
+                rows=memc.metadata([chat])
+            self.assertEqual([(r["project"], r.get("tokens")) for r in rows],[("/parent",0),("/other",10)])
