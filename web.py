@@ -132,8 +132,8 @@ def _rows(sessions, in_project=False, group=""):
         paths = sorted({path for item in s["overlap"].values() for path in item["files"]})
         search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"], *paths]).lower(), quote=True)
         models = html.escape(json.dumps(s["models"]), quote=True)
-        first = f"<div class=first>{html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] else ""
-        dot = "<span class=live title='Active now'></span>" if s["status"] == "active" else ""
+        first = f"<div class=first>Started with · {html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] and not (s["title"].endswith("…") and (s["prompt"] or "").startswith(s["title"][:-1])) else ""
+        dot = "<span class=live role=img aria-label='Active now' title='Active now'></span>" if s["status"] == "active" else ""
         # How long it has waited: the page's script counts from its last activity and keeps it current.
         wait = f"<span class=wait>{html.escape(s['detail'])}<span class=since data-t={int(s['ts'])}></span></span>" if s["status"] == "waiting" else ""
         if s["children"]:
@@ -166,7 +166,7 @@ def _rows(sessions, in_project=False, group=""):
             f"<td class=title><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}<span class=memory-summary data-memory='{s['tool']}:{html.escape(s['id'])}' hidden></span></td>"
             f"<td><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
-            f"<td class=muted><time title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
+            f"<td class=muted><time {"hidden" if s["status"] == "waiting" else ""} title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
 
 
@@ -684,6 +684,7 @@ def index_page(group, project=""):
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div>
 <div class=page-heading><h1>{"All sessions" if group == "all" else heading}</h1>
+{('<button class=alt id=density aria-pressed=false>Compact rows</button>' if group in (*LISTS, "active", "archived", "overview") else "")}
 <input type=range id=nav-width aria-label="Navigation width" min=190 max=320 value=222>
 <input type=range id=pane-width aria-label="Preview width" min=36 max=60 value=46></div>
 <div class=bar><input {"hidden" if group in ("overview", "today", "usage") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>

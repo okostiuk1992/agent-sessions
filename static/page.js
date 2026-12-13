@@ -428,3 +428,16 @@ for (const [id, unit] of [['nav-width','px'], ['pane-width','%']]) {
   slider.onchange = () => localStorage.setItem(id, slider.value);
   slider.title = slider.getAttribute('aria-label');
 }
+
+const density = byId('density');
+if (density) {
+  function setDensity(compact) {
+    results.classList.toggle('dense', compact);
+    density.setAttribute('aria-pressed', compact);
+  }
+  setDensity(stored(localStorage, 'dense', false));
+  density.onclick = () => {
+    setDensity(!results.classList.contains('dense'));
+    localStorage.setItem('dense', results.classList.contains('dense'));
+  };
+}

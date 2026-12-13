@@ -350,3 +350,11 @@ main:has(.settings){max-width:950px;padding-top:0}
 .oldest strong{display:block;color:var(--amber)}
 .attention a:hover{border-color:var(--link)}
 .queue-waiting b{color:var(--amber)}.queue-stalled b,.queue-failed b{color:var(--red)}
+
+#density[aria-pressed=true]{color:var(--link);background:var(--tint)}
+#results.dense tr[data-session] td{padding-block:5px}
+#results.dense .first{display:none}
+#results.dense .latest{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+#results.dense .question{-webkit-line-clamp:2}
+#results .title .latest{overflow-wrap:anywhere}
+@container(max-width:850px){#results.dense tr[data-session]{padding-block:6px}#results.dense tr[data-session] td{padding-block:1px}}
