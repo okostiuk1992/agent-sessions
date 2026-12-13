@@ -87,6 +87,7 @@ See `CLAUDE.md`: where each harness keeps its data, the module layout, and the r
 
 ## Review a session with MemConstruct
 
+[MemConstruct](https://github.com/okostiuk1992/mem-construct) keeps verified project memory for coding agents.
 Start `memc ui` under the same local account. The connection is optional.
 In MemConstruct, open **Overview** and select **Connect Agent Sessions**.
 The new tab redeems a single-use ticket through the private socket. The ticket expires after 60 seconds.
