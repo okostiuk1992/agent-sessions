@@ -334,7 +334,6 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 .queue-tools,#chips,#pins{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .queue-tools{margin:0 0 14px;color:var(--muted);font-size:13px}
 .queue-tools button,.queue-tools select{font-size:13px;padding:5px 8px;max-width:100%;overflow-wrap:anywhere}
-#pins{margin-left:auto}
 .card-actions .favorite{padding:4px 8px;font-size:19px;border:none}
 .card-actions .favorite[aria-pressed=true]{color:var(--accent)}
 
@@ -436,8 +435,9 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 #review-tools,.review-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #review-tools{font-size:13px;color:var(--muted);margin:10px 0 16px}
 #review-tools progress{accent-color:var(--link);width:92px;height:7px}
-#review-tools details{margin-left:auto}
-#review-tools summary{cursor:pointer;color:var(--link)}
+#review-tools details{margin-left:auto;position:relative}
+#review-tools summary{padding:6px 0;color:var(--link)}
+#review-tools details p{position:absolute;top:calc(100% + 6px);right:0;width:270px;margin:0;padding:12px;z-index:8;color:var(--text);background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 32px #0002}
 #review-status{color:var(--text)}
 #workspace[data-group=review] .session-card{row-gap:7px;align-items:start}
 #workspace[data-group=review] .card-body{display:contents}

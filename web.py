@@ -969,8 +969,8 @@ def index_page(group, project=""):
     review_tools = """<div id=review-tools>
 <progress id=review-progress aria-label="Review progress"></progress><span id=review-count></span>
 <span role=status id=review-status></span><button class=alt id=undo-review hidden>Undo</button>
-<details><summary>Shortcuts</summary>Use J and K to select a session. Press Enter to preview it.
-Press Shift+R to mark it reviewed. Press Shift+L to review it later.</details>
+<details><summary>Shortcuts</summary><p>Use J and K to select a session. Press Enter to preview it.
+Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></details>
 <button class=alt id=mark-all>Mark all reviewed</button></div>""" if group == "review" else ""
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
