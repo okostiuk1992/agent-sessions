@@ -64,7 +64,7 @@
     const candidates = tasks.flatMap(task => project.review[task] || []);
     if (candidates.length) step("Verify proposed memories.", ...candidates.map(item => action("Review #" + item.id, item.link)));
     else step(tasks.length ? "No linked memories need verification." : "No recorded task matches this session.");
-    if (tasks.length) step("Review task verdicts.", ...tasks.map(task => action(task + " · " + project.verdicts[task], project.links[task])));
+    if (tasks.length) step("Review linked tasks.", ...tasks.map(task => action(task, project.links[task])));
     step("Choose verified memories to share, if needed.", action("Team sharing", project.sharing));
     const form = element("form", "");
     form.method = "post";
@@ -105,7 +105,7 @@
     return [...header, action("Project overview", project.overview),
       ...(slot.hasAttribute("data-review") && project.sessions[key].status === "review"
         ? [finish(project, key, tasks, Number(slot.dataset.changes), slot.dataset.stamp)]
-        : tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task]))),
+        : tasks.map(task => action("Task " + task, project.links[task]))),
       ...(suggestions.length ? [element("strong", "Verified memories for overlapping files", "memory-line"), ...suggestions] : [])];
   }
   function scoped() {
@@ -127,19 +127,18 @@
     const rows = [];
     for (const project of scoped()) {
       for (const item of project.usage || []) {
-        const {agent, sessions, tokens, stats, pass_rate} = item;
+        const {agent, sessions, tokens, stats} = item;
         const row = element("div", "", "memory-line");
         row.append(element("strong", project.label + " · " + agent),
           element("span", sessions + (sessions === 1 ? " chat" : " chats") + " · " + tokens.toLocaleString() + " tokens today"),
           summary(stats), element("span", stats.delivered && sessions ?
             (stats.delivered / sessions).toFixed(1) + " distinct deliveries per linked chat (group ratio)" :
-            "No delivered memories"), element("span", stats.passed + " passed · " + stats.failed + " failed · " +
-            (pass_rate == null ? "No verdicts" : pass_rate + "% pass rate")));
+            "No delivered memories"));
         rows.push(row);
       }
     }
     return rows.length ? [element("h2", "MemConstruct · Linked chats in the last 24 hours"),
-      element("div", "Today’s tokens include sub-agents in the same repository. Memory counts cover linked tasks. The ratio divides unique delivered memories by linked chats across the group. Only tasks with verdicts contribute to the pass rate. These figures show association only.", "muted"),
+      element("div", "Today’s tokens include sub-agents in the same repository. Memory counts cover linked tasks. The ratio divides unique delivered memories by linked chats across the group.", "muted"),
       ...rows] : [];
   }
   function render() {
