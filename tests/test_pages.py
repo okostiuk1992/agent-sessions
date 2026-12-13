@@ -84,6 +84,25 @@ class Pages(unittest.TestCase):
             for word in words:
                 self.assertIn(word, page, f"{group} tab lacks {word!r}")
 
+    def test_favorites_and_resizable_panes(self):
+        page = self.tab("favorites", "/nowhere/app")
+        self.assertIn("href='/?g=favorites' aria-current=page", page)
+        self.assertIn("id=favorite-count", page)
+        self.assertIn("id=favorite-list hidden", page)
+        self.assertIn("hidden one", page)
+        self.assertNotIn("other project one", page)
+        self.assertIn("id=no-favorites", page)
+        self.assertNotIn("type=range", page)
+        self.assertEqual(page.count("role=separator tabindex=0"), 2)
+
+    def test_overview_collapses_multiple_subagents(self):
+        agent = SAMPLE[0]["agents"][0]
+        state._snapshot[0]["agents"] = [dict(agent, name=f"research {i}", running=i == 0) for i in range(7)]
+        page = self.tab("overview")
+        self.assertIn("<details class=agent-list><summary>7 subagents · 1 running</summary>", page)
+        self.assertIn("research 6", page)
+        self.assertNotIn("+2 earlier", page)
+
     def test_overview_links_to_the_matching_queues(self):
         page = self.tab("overview")
         self.assertIn("Waiting for your answer", page)
@@ -97,6 +116,37 @@ class Pages(unittest.TestCase):
         self.assertIn("No stalled sessions", self.tab("stalled"))
         self.assertIn("No sessions edited", self.tab("overlap"))
         self.assertNotIn("asks one", self.tab("working"))
+
+    def test_waiting_card_prioritizes_the_decision(self):
+        state._snapshot = [chat("decision", "Document the callback", status="waiting",
+                                detail="Merge PR #220?", question="**Context**\n\n- Verify <callback>")]
+        page = self.tab("waiting")
+        card = page.split("<article class=session-card", 1)[1].split("</article>", 1)[0]
+        self.assertIn(">Merge PR #220?</a>", card)
+        self.assertLess(card.index("Merge PR #220?</a>"), card.index("Show conversation context"))
+        self.assertIn("<b>Context</b>", card)
+        self.assertIn("Verify &lt;callback&gt;", card)
+        self.assertNotIn("Default order", page)
+        self.assertIn("Longest waiting", page)
+
+    def test_context_omits_attachment_preamble(self):
+        message = "Files attached here\n## My request:\nSummarize this\n**Include examples**"
+        session = chat("attached", "Summarize this", messages=[("user", message, "")])
+        card = check(self, web._rows([session]))
+        self.assertIn("<b>Include examples</b>", card)
+        self.assertNotIn("Files attached here", card)
+
+    def test_long_prompt_and_overlap_details(self):
+        prompt = "Check this file " * 7
+        session = chat("long", prompt.strip(), title=prompt.strip(),
+                       overlap={"codex:x": dict(title="Review <file>", files=["a&b.py"])})
+        card = check(self, web._rows([session]))
+        self.assertIn("Show more", card)
+        self.assertIn(prompt.strip(), card)
+        self.assertIn("1 overlapping file", card)
+        self.assertIn("class=overlap-details", card)
+        self.assertIn("Review &lt;file&gt;", card)
+        self.assertIn("<code>a&amp;b.py</code>", card)
 
     def test_queue_filters_and_overlap_details(self) -> None:
         waiting = self.tab("waiting")
@@ -155,7 +205,7 @@ class Pages(unittest.TestCase):
         work[0]["dirty"].extend(["a", "b", "c", "d"])
         page = check(self, web.work_groups([chat("multi", "multi", work=work, overlap={"peer": dict(title="peer", files=["/nowhere/app/one.py", "/nowhere/web/two.py", "/nowhere/app/nested/file"])})], "/nowhere/app", [(PR, [])]))
         self.assertIn("Show more (2)", page)
-        self.assertIn("1 file also edited", page)
+        self.assertIn("1 overlapping file", page)
         self.assertIn("one.py", page)
         self.assertNotIn("two.py", page)
         self.assertIn("checks failing", page)
@@ -248,6 +298,12 @@ class Pages(unittest.TestCase):
         self.assertIn("Hide locally", page)
         self.assertIn("Archive in Codex", web.open_form(chat("c", "Ask", tool="codex")))
         self.assertIn("id=presets", page)
+        self.assertIn("Saved views", page)
+        self.assertNotIn("Saved filters", page)
+        self.assertIn("id=new-view class=alt disabled", page)
+        self.assertIn("<dialog id=view-dialog", page)
+        self.assertIn("id=view-summary", page)
+        self.assertIn("id=undo-view", page)
         self.assertIn("id=theme", page)
         self.assertIn("data-agent='claude'", page)
 

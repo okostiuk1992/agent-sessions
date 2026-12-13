@@ -103,7 +103,7 @@ def agent_url(s, a):
     return f"/agent?tool={s['tool']}&id={quote(s['id'])}&agent={quote(a['id'])}"
 
 
-def _agents_html(s, shown=5):
+def _agents_html(s):
     """A chat's sub-agents, newest first, the running ones marked; each links
     to its transcript where the harness keeps one (not Antigravity)."""
     agents = s["agents"]
@@ -111,9 +111,7 @@ def _agents_html(s, shown=5):
                       else f"<b>{html.escape(a['name'])}</b>")
     lines = "".join(f"<div class=agent><span class='adot{' run' if a['running'] else ''}' title='{'Running' if a['running'] else 'Finished'}'></span>"
                     f"{name(a)} {html.escape(a['task'])} <span class=muted>{datetime.fromtimestamp(a['at']):%H:%M}</span></div>"
-                    for a in agents[:shown])
-    if len(agents) > shown:
-        lines += f"<div class='agent muted'>+{len(agents) - shown} earlier</div>"
+                    for a in agents)
     return f"<div class=agents>{lines}</div>" if lines else ""
 
 
@@ -129,46 +127,125 @@ def _tokens_html(s):
     return f"<div class=tokens title='{_count(cached)} of them cached input ({cached * 100 // total}%), with sub-agents'>{_count(total)} tokens today</div>"
 
 
+def _decision(s):
+    """Prefer a specific request from the desktop app over a fallback paragraph."""
+    generic = {"", "Asked you a question", "Asks you to confirm", "Needs you to act",
+               "Waiting for your approval", "Waiting for you", "Blocked on you"}
+    return s["detail"] if s["detail"] not in generic else s["question"] or s["detail"]
+
+
+CARD_TITLE_LIMIT = 94
+CONTEXT_LIMIT = 2400
+
+
+def _short_title(text):
+    plain = " ".join(text.replace("**", "").replace("`", "").split())
+    if len(plain) <= CARD_TITLE_LIMIT:
+        return plain
+    return plain[:CARD_TITLE_LIMIT].rsplit(" ", 1)[0].rstrip(".,:") + "…"
+
+
+def _prompt_context(s):
+    """Expand a shortened prompt without showing the attachment preamble."""
+    prompt = s["prompt"]
+    for role, message, _ in reversed(s["messages"]):
+        if role != "user" or not _title(message):
+            continue
+        request = re.split(r"^## My request[^\n]*:\s*$", message, maxsplit=1, flags=re.M)[-1].strip()
+        if prompt and request.startswith(prompt):
+            return request
+        break
+    return prompt
+
+
+def _card_text(s):
+    waiting = s["status"] == "waiting"
+    prompt = s["prompt"] or s["title"]
+    focus = _decision(s) if waiting else prompt
+    title = _short_title(focus) or "Open conversation"
+    context = []
+    if waiting:
+        if title.endswith("…") or "\n" in focus or s["detail"] == "Waiting for your approval":
+            context.append(focus)
+        if s["question"] and s["question"] != focus:
+            context.append(s["question"])
+    full = _prompt_context(s)
+    if full and (waiting or title.endswith("…") or full != prompt):
+        context.append(full)
+    if s["title"] and not prompt.startswith(s["title"].rstrip("…")):
+        context.append("Started with · " + s["title"])
+    if not context:
+        return html.escape(title), ""
+    label = "Show conversation context" if waiting else "Show more"
+    content = "".join(f"<div class=md>{markdown(text[:CONTEXT_LIMIT])}</div>" for text in dict.fromkeys(context))
+    if any(len(text) > CONTEXT_LIMIT for text in context):
+        content += "<small>Open the transcript to read the full text.</small>"
+    return html.escape(title), f"<details class=card-context><summary>{label}</summary>{content}</details>"
+
+
+def _card_status(s, when):
+    status = s["status"]
+    if status == "waiting":
+        label = "Waiting for approval" if s["detail"] == "Waiting for your approval" else "Waiting for your decision"
+        return f"<span class=wait>{label}<span class=since data-t={int(s['ts'])}></span></span>"
+    if status == "review":
+        label = "<span class=review>Ready for review</span>"
+    elif status == "active":
+        label = "<span class=working><span class=live></span>Working</span>"
+    elif status == "stalled":
+        label = "<span class=stall>Stalled · No activity for</span>"
+    else:
+        label = {"later": "Review later", "reviewed": "Reviewed"}.get(s.get("review_choice"), "Idle")
+    stamp = s.get("mtime", s["ts"]) if status == "stalled" else s["ts"]
+    if status != "stalled":
+        label += " · Last active"
+    else:
+        when = datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
+    return f"{label} <time title='{when}' data-time='{int(stamp)}'>{when}</time>"
+
+
+def _overlap_details(s, paths):
+    peers = []
+    for key, peer in s["overlap"].items():
+        tool, _, sid = key.partition(":")
+        files = "".join(f"<li><code>{html.escape(path)}</code></li>" for path in peer["files"])
+        link = f"/s?tool={quote(tool)}&amp;id={quote(sid)}"
+        peers.append(f"<a href='{link}'>{html.escape(peer['title'])}</a><ul>{files}</ul>")
+    count = len(paths)
+    return (f"<details class=overlap-details><summary><span class=overlap>{count} overlapping "
+            f"file{'s' if count != 1 else ''}</span> · View details</summary>{''.join(peers)}</details>")
+
+
 def _rows(sessions, in_project=False, group=""):
-    """Table rows. Under a project heading the folder is not repeated, and a
-    group's own state (such as Ready for review) is not repeated on each row."""
     rows = []
     for s in sessions:
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
         when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
         paths = sorted({path for item in s["overlap"].values() for path in item["files"]})
         work_terms = []
-        if group == "work":
-            for work in s["work"]:
-                work_terms.extend([work["root"], work["branch"] or "", *work["dirty"], *work["unpushed"]])
-        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"], *paths, *work_terms]).lower(), quote=True)
+        for work in s["work"]:
+            work_terms.extend([work["root"], work["branch"] or "", *work["dirty"], *work["unpushed"]])
+        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], s["detail"], s["question"], *s["models"], *paths, *work_terms]).lower(), quote=True)
         models = html.escape(json.dumps(s["models"]), quote=True)
-        first = f"<div class=first>Started with · {html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] and not (s["title"].endswith("…") and (s["prompt"] or "").startswith(s["title"][:-1])) else ""
-        dot = "<span class=live role=img aria-label='Active now' title='Active now'></span>" if s["status"] == "active" else ""
-        # How long it has waited: the page's script counts from its last activity and keeps it current.
-        wait = f"<span class=wait>{html.escape(s['detail'])}<span class=since data-t={int(s['ts'])}></span></span>" if s["status"] == "waiting" else ""
+        title, context = _card_text(s)
+        status_line = _card_status(s, when)
+        if group == "favorites" and s["archived"]:
+            status_line += " · Archived"
         if s["children"]:
-            wait += f"<span class=kids>{s['children']} side session{'s' if s['children'] != 1 else ''} working</span>"
-        if s["status"] == "stalled" and group != "stalled":
-            wait += "<span class=stall title='The turn never finished and nothing has been written for 10 minutes'>Stalled</span>"
-        if s["status"] == "review" and group != "review":
-            wait += f"<span class=review title='{html.escape(s['detail'], quote=True)}'>Ready for review</span>"
-        if s.get("review_choice"):
-            wait += "<span>Review later</span> " if s["review_choice"] == "later" else "<span>Reviewed</span> "
-        question = (f"<div class=question title='{html.escape(s['question'], quote=True)}'>{html.escape(s['question'])}</div>"
-                    if s["status"] == "waiting" and s["question"] else "")
+            status_line += f" · {s['children']} side session{'s' if s['children'] != 1 else ''} working"
+        note = ""
+        if s["status"] == "review" and s["detail"] and s["detail"] != "Ready for review":
+            note = f"<div class=card-note>{_inline(s['detail'])}</div>"
+        elif s["status"] == "stalled":
+            note = "<div class=card-note>The last turn did not finish. Open the session to check progress or resume it.</div>"
         labels = "".join(_work_badge(w) for w in s["work"])
         if s["overlap"] and group != "overlap":
-            names = ", ".join(o["title"] for o in s["overlap"].values())
-            hover = "\n".join(f"{o['title']}: {f}" for o in s["overlap"].values() for f in o["files"])
-            labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
-                       f"{len(paths)} file{'s' if len(paths) != 1 else ''} also edited by {html.escape(names)}</span>")
-            labels += "".join(f"<div class='files shared-file'><code>{html.escape(path)}</code></div>" for path in paths)
+            labels += _overlap_details(s, paths)
         if s["shared"]:
             names = ", ".join(c["prompt"][:40] for c in s["shared"])
             labels += (f"<span class=shared title='Agents in one folder can overwrite each other&#39;s changes. Give one its own git worktree.'>"
                        f"Same folder as: {html.escape(names)}</span>")
-        if group == "work":
+        if group in ("work", "review", "later"):
             files = [f"<div class=files>{label} · <code>{html.escape(path)}</code></div>"
                      for w in s["work"] for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed"))
                      for path in w[key]]
@@ -176,17 +253,27 @@ def _rows(sessions, in_project=False, group=""):
             if len(files) > 3:
                 labels += f"<details class=extra-files><summary>Show more ({len(files)-3})</summary>{''.join(files[3:])}</details>"
         labels = f"<div class=labels>{labels}</div>" if labels else ""
-        labels += _agents_html(s)
+        agents = s["agents"]
+        if len(agents) > 1:
+            running = sum(bool(a["running"]) for a in agents)
+            status = f"{running} running" if running else "all finished"
+            labels += (f"<details class=agent-list><summary>{len(agents)} subagents · {status}</summary>"
+                       f"{_agents_html(s)}</details>")
+        else:
+            labels += _agents_html(s)
+        project_tag = "" if in_project else project_html(project_of(s), parent=False)
         rows.append(
-            f"<tr data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-tokens='{s['tokens_today'][0]}' data-ts='{int(s['ts'])}'>"
-            f"<td class=title><button class='favorite alt' aria-label='Favorite session' aria-pressed=false>☆</button><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
-            f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}<span class=memory-summary data-memory='{s['tool']}:{html.escape(s['id'])}' hidden></span></td>"
-            f"<td><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
-            f"<td class=muted><time {"hidden" if s["status"] == "waiting" else ""} title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
+            f"<article class=session-card data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-tokens='{s['tokens_today'][0]}' data-ts='{int(s['ts'])}'>"
+            f"<div class=card-meta>{project_tag}<span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span>"
+            f"<span>{html.escape(', '.join(s['models']))}</span>{_tokens_html(s)}</div>"
+            f"<div class=card-actions><button class='favorite alt' aria-label='Favorite session' aria-pressed=false>☆</button>{open_form(s)}</div>"
+            f"<div class=card-body><div class=card-state>{status_line}</div>"
+            f"<div class=card-heading><button class=inspect aria-label=Preview aria-expanded=false>›</button>"
+            f"<a class=latest href='/s?tool={s['tool']}&id={quote(s['id'])}'>{title}</a></div>"
+            f"{note}{context}{labels}<span class=memory-summary data-memory='{s['tool']}:{html.escape(s['id'])}' hidden></span></div></article>")
     return "".join(rows)
 
 
-TABLE_HEAD = "<thead><tr><th>Prompt</th><th>Agent · model</th><th>Last active</th><th></th></tr></thead>"
 
 
 _labels = {}  # project -> its short name, set from every project on the page
@@ -247,7 +334,7 @@ def work_groups(sessions, project, prs):
         sections.append(f"<details class=proj data-key='work:{key}' open><summary><h3>{project_html(repo)} · "
                         f"<code>{html.escape(branch or 'Detached HEAD')}</code>{location} <span class=count>{len(chats)}</span></h3></summary>"
                         + "".join(f"<p>{link}</p>" for link in links)
-                        + f"<table>{TABLE_HEAD}<tbody>{_rows(chats, True, 'work')}</tbody></table></details>")
+                        + f"<div class=session-list>{_rows(chats, True, 'work')}</div></details>")
     return "".join(sections)
 
 
@@ -258,6 +345,7 @@ def overlap_groups(sessions):
             files.setdefault(path, []).append(chat)
     sections = []
     for path, chats in sorted(files.items()):
+        chats.sort(key=lambda s: -s["ts"])
         root = next((work["root"].replace(HOME, "~") for chat in chats for work in chat["work"]
                      if path.startswith(work["root"].replace(HOME, "~") + "/")), "")
         relative = path[len(root)+1:] if root else path
@@ -272,7 +360,7 @@ def overlap_groups(sessions):
         sections.append(f"""<details class="file-group" open data-key="file:{html.escape(path)}">
 <summary><strong>{label}</strong> · {len(chats)} linked session{"s" if len(chats)!=1 else ""}{note}</summary>
 <div class=command><code>{html.escape(path)}</code><button class=alt>Copy path</button></div>
-<table>{TABLE_HEAD}<tbody>{_rows(rows, group="overlap")}</tbody></table>
+<div class=session-list>{_rows(rows, group="overlap")}</div>
 <button type=button class="alt compare">Compare sessions</button><div class=comparison hidden></div></details>""")
     return "".join(sections)
 
@@ -291,10 +379,10 @@ def _group(title, sessions, key, projects_of=None, heading=True):
             for name in projects_of(s):
                 projects.setdefault(name, []).append(s)
         projects = dict(sorted(projects.items(), key=lambda item: item[1][0]["ts"], reverse=not oldest_first))
-        body = "".join(_project_section(key, name, len(items), f"<table>{TABLE_HEAD}<tbody>{_rows(items, True, key)}</tbody></table>")
+        body = "".join(_project_section(key, name, len(items), f"<div class=session-list>{_rows(items, True, key)}</div>")
                        for name, items in projects.items())
     else:
-        body = f"<table>{TABLE_HEAD}<tbody>{_rows(sessions, group=key)}</tbody></table>"
+        body = f"<div class=session-list>{_rows(sessions, group=key)}</div>"
     if not heading:  # a tab of its own already names the group
         return body
     return f"<details data-key={key} open><summary><h2>{title} <span class=muted>{len(sessions)}</span></h2></summary>{body}</details>"
@@ -342,6 +430,7 @@ LISTS = {
     "stalled": ("Stalled", lambda s: s["status"] == "stalled", by_project, "No stalled sessions."),
     "working": ("Working", lambda s: s["status"] == "active", by_project, "No agents are working."),
     "overlap": ("File overlaps", lambda s: s["overlap"], by_project, "No sessions edited the same files with outstanding changes."),
+    "favorites": ("Favorites", lambda s: True, None, ""),
     "all": ("All", lambda s: True, None, "No chats in the last 24 hours."),
     "waiting": ("Waiting", lambda s: s["status"] == "waiting", by_project, "No chat is waiting for you."),
     "later": ("Review later", lambda s: s.get("review_choice") == "later", by_project, "No deferred reviews."),
@@ -352,7 +441,7 @@ LISTS = {
 }
 
 
-EMPTY_FILTERED = {"later": "deferred reviews", "activity": "session activity", "usage": "reported tokens today", "stalled": "stalled sessions", "working": "working sessions", "overlap": "file overlaps", "failed": "failed checks", "today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+EMPTY_FILTERED = {"favorites": "starred sessions in the last 24 hours", "later": "deferred reviews", "activity": "session activity", "usage": "reported tokens today", "stalled": "stalled sessions", "working": "working sessions", "overlap": "file overlaps", "failed": "failed checks", "today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
                   "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
 
 
@@ -505,9 +594,11 @@ def settings_page(qs):
 ICONS = {
     "activity": "M4 5h2m4 0h10M4 12h2m4 0h10M4 19h2m4 0h10",
     "usage": "M4 20V9M12 20V4M20 20v-7",
+    "favorites": "M12 2l3 6.5 7 1-5 5 1.2 7L12 18l-6.2 3.5 1.2-7-5-5 7-1z",
     "overview": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     "stalled": "M4 4h16v16H4zM10 9v6M14 9v6",
     "overlap": "M3 3h12v12H3zM15 9h6v12H9v-6",
+    "working": "M8 5v14l11-7z",
     "active": "M2 12h5l3-9 4 18 3-9h5",
     "all": "M3 4h18v13H9l-6 4z M7 9h10M7 13h6",
     "waiting": "M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
@@ -521,7 +612,7 @@ ICONS = {
     "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z",
     "menu": "M3 4h18v16H3zM9 4v16",
 }
-SECTIONS = {"Workspace": ("overview", "active", "all", "archived"), "Needs attention": ("waiting", "review", "later", "stalled"),
+SECTIONS = {"Workspace": ("overview", "active", "working", "all", "favorites", "archived"), "Needs attention": ("waiting", "review", "later", "stalled"),
             "Development": ("work", "overlap", "prs", "worktrees"), "Insights": ("today", "activity", "usage"), "System": ("settings",)}
 
 
@@ -543,6 +634,8 @@ def navigation(tabs, group):
             current = " aria-current=page" if key == group else ""
             style = f"'badge b-{key}'" if key in ("waiting", "review", "stalled") and n else "muted"
             count = f" <span class={style}>{n}</span>" if n is not None else ""
+            if key == "favorites":
+                count = " <span id=favorite-count class=muted></span>"
             links.append(f"<a class=tab title='{label}' href='{url}'{current}>{icon(key)}<span>{label}{count}</span></a>")
     return "".join(links)
 
@@ -647,7 +740,7 @@ def overview_html(sessions, tabs, day_chats, project):
                     for key, label in attention if counts[key])
     waiting = min((s for s in sessions if s["status"] == "waiting"), key=lambda s: s["ts"], default=None)
     if waiting:
-        question = html.escape(waiting["question"] or waiting["detail"] or waiting["prompt"])
+        question = html.escape(_short_title(_decision(waiting) or waiting["prompt"]))
         url = f"/s?tool={waiting['tool']}&id={quote(waiting['id'])}"
         items = f"<a class=oldest href='{url}'><strong>Longest wait</strong> {question}</a>" + items
     if not items:
@@ -682,36 +775,49 @@ They may have edited different lines, so an overlap does not confirm a Git confl
 
 
 def session_filters(group: str) -> str:
-    status = " hidden" if group in ("waiting", "stalled", "working", "review") else ""
+    status = " hidden" if group in ("waiting", "stalled", "working", "review", "later") else ""
     overlap = " hidden" if group in ("archived", "overlap") else ""
     return f"""<div id=filters>
+<input type=search aria-label="Search this view" id=q placeholder="Search sessions, projects or files">
 <select id=agent aria-label=Agent><option value="">All agents</option></select>
 <select id=model aria-label=Model><option value="">All models</option></select>
-<select id=status aria-label=Status{status}><option value="">All statuses</option></select>
 <select id=hours aria-label="Last activity"><option value="">Last 24 hours</option>
 <option value=1>Last hour</option><option value=6>Last 6 hours</option><option value=12>Last 12 hours</option></select>
+<div class=filter-picker{" hidden" if status and overlap else ""}>
+<button id=more-filters class=alt aria-expanded=false aria-controls=extra-filters>Filters</button>
+<section id=extra-filters hidden aria-label="More filters">
+<select id=status aria-label=Status{status}><option value="">All statuses</option></select>
 <div class=overlap-filter{overlap}>
 <label><input id=overlap type=checkbox aria-describedby=overlap-text> File overlaps</label>
 <button id=explain type=button aria-label="What are file overlaps?" aria-expanded=false aria-controls=overlap-help>
 <svg viewBox="0 0 20 20" aria-hidden=true><circle cx="10" cy="10" r="8"></circle><path d="M10 9v5m0-8v.3"></path></svg></button></div>
-<button id=reset-filters class=alt hidden>Reset</button>
+</section></div>
+<div class=view-picker>
 <button id=presets aria-expanded=false aria-controls=preset-panel>
 <svg viewBox="0 0 20 20" aria-hidden=true><path d="M5 3h10v14l-5-3-5 3z"></path></svg>
-Saved filters<span id=preset-count></span></button>
+Saved views<span id=preset-count></span></button>
+<section id=preset-panel hidden aria-label="Saved views">
+<strong>Saved views</strong><small class=muted id=view-scope></small>
+<div id=saved></div><button id=save-layout class=alt hidden>Save current layout</button></section></div>
 </div>
-<div class=queue-tools><span id=matches-count role=status></span><span id=chips></span>
-<select id=sort-order aria-label="Sort sessions within groups"><option value=default>Default order</option>
-<option value=active>Working first</option><option value=wait>Longest wait</option><option value=tokens>Most tokens today</option>
-<option value=favorite>Favorites first</option></select><span id=pins></span></div>
+<div class=queue-tools><span id=chips></span>
+<button id=new-view class=alt disabled>＋ Save view</button>
+<button id=reset-filters class=alt hidden>Reset</button>
+<span id=pins></span></div>
 <details id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
 <summary>What counts as a file overlap?</summary><p id=overlap-text>{OVERLAP_HELP}</p>
 <p>{"Each file lists its sessions. Select Compare sessions to see them together." if group == "overlap" else "Select a session to see which files and sessions overlap."} Only edits that agents report appear here. A shared folder alone does not count.</p></details>
-<section id=preset-panel class=filter-panel hidden aria-label="Saved filters">
-<div id=saved></div>
-<form id=save-form><label for=name>Save current filters</label><input id=name type=text placeholder="Filter name" maxlength=50 autocomplete=off required>
-<button id=save>Save filter</button></form>
-<p class=muted>This browser saves the search text and filters for the current project selection.</p>
-<p id=save-info role=status></p></section>"""
+<div class=view-notice><span id=save-info role=status></span><button id=undo-view class=alt hidden>Undo</button></div>
+<dialog id=view-dialog aria-labelledby=view-title>
+<form id=save-form>
+<h2 id=view-title>Save view</h2>
+<label for=name>Name</label>
+<input id=name type=text placeholder="Waiting for Codex approval" maxlength=50 autocomplete=off required>
+<strong>Included settings</strong><div id=view-summary></div>
+<span id=view-location class=muted></span>
+<span id=view-error role=alert></span>
+<div class=view-actions><button id=cancel-view type=button class=alt>Cancel</button><button id=save>Save</button></div>
+</form></dialog>"""
 
 
 def git_filter(group):
@@ -755,10 +861,16 @@ def index_page(group, project=""):
         tabs.append(("archived", "Archived", len(archived)))
     failed = None if prs is None else [(pr, chats) for pr, chats in prs if pr["checks"] == "failing"]
     tabs += [("overview", "Overview", None), ("failed", "Failed checks", "…" if failed is None else len(failed))]
+    available = html.escape(json.dumps([f"{s['tool']}:{s['id']}" for s in everything]))
     nav = navigation(tabs, group)
     heading = next(label for key, label, _ in tabs if key == group)
     if group == "overview":
         groups = overview_html(sessions, tabs, day_chats, project)
+    elif group == "favorites":
+        reset = " <a href=# data-reset>Show all projects</a>" if project else ""
+        groups = (f"<div class=session-list id=favorite-list hidden>{_rows(everything, group=group)}</div>"
+                  f"<p id=no-favorites class=empty hidden>No {EMPTY_FILTERED['favorites']} for this selection. "
+                  f"Select the star beside a session in <a href='/?g=all'>All</a> to add it here.{reset}</p>")
     elif group == "usage":
         groups = usage_html(everything, project) + "<section class=memory-slot data-memory=usage hidden></section>"
     elif group == "activity":
@@ -805,20 +917,32 @@ def index_page(group, project=""):
     # A source the page cannot read: say so, rather than silently showing less.
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
                      f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
-    placeholder = {"activity": "Search activity", "overlap": "Search file paths, prompts or projects", "prs": "Search repositories, branches or titles", "failed": "Search pull requests",
+    placeholder = {"activity": "Search activity", "prs": "Search repositories, branches or titles", "failed": "Search pull requests",
                    "worktrees": "Search branches and paths"}.get(group, "Search prompts, projects, models")
+    queue = group in (*LISTS, "active", "archived")
+    order = "Longest waiting" if group == "waiting" else "Newest first"
+    sort = f"""<select id=sort-order aria-label="Sort sessions within groups"><option value=default>{order}</option>
+<option value=active>Working first</option><option value=wait>Waiting first</option><option value=tokens>Most tokens today</option>
+<option value=favorite>Favorites first</option></select>""" if queue else ""
+    tools = (session_filters(group) if queue else
+             f'<div class=bar><input type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}</div>')
+    if group in ("overview", "today", "usage"):
+        tools = "<input type=search id=q hidden>"
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
-<button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
+<button id=menu aria-controls=links aria-label="Toggle navigation">{icon("menu")}</button><div id=links data-available='{available}'>{nav}</div></nav>
+<div id=nav-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Sidebar width"
+ aria-controls=links aria-valuemin=190 aria-valuemax=320 aria-valuenow=222></div>
 <section id=workspace data-group="{group}"><div id=health>{health}</div>
-<div class=page-heading><h1>{"All sessions" if group == "all" else heading}</h1>
+<div class=page-heading><h1>{"All sessions" if group == "all" else heading}{'<span id=matches-count role=status></span>' if queue else ''}</h1>
+{sort}{COLLAPSE[0]}
 {('<button class=alt id=density aria-pressed=false>Compact rows</button>' if group in (*LISTS, "active", "archived", "overview") else "")}
-<input type=range id=nav-width aria-label="Navigation width" min=190 max=320 value=222>
-<input type=range id=pane-width aria-label="Preview width" min=36 max=60 value=46></div>
-<div class=bar><input {"hidden" if group in ("overview", "today", "usage") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>
-{session_filters(group) if group in (*LISTS, "active", "archived") else ""}
+</div>
+{tools}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
+<div id=pane-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Preview width"
+ aria-controls=preview aria-valuemin=36 aria-valuemax=60 aria-valuenow=46></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
 <button id=previous class=alt>Previous</button><button id=next class=alt>Next</button><button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
 {SEARCH}{THEME_JS}<script>{JS}</script>{COLLAPSE[1]}"""
@@ -830,6 +954,7 @@ LIST_ITEM = re.compile(r"(\s*)([-*+]|\d+[.)])\s+(.*)")
 
 def _inline(text):
     """Escaped text with Markdown `code`, **bold**, *italic* and links."""
+    text = text.replace("\\0", "�")
     codes = []
 
     def keep(m):  # code is set aside so nothing else changes it
@@ -925,10 +1050,10 @@ def _messages_html(turn, you="You"):
 
 def session_context(s):
     parts = []
-    if s["status"] == "waiting":
-        parts.append(f"<p class=wait>{html.escape(s['question'] or s['detail'])}</p>")
+    if s["status"] == "waiting" and s["question"] and s["question"] != _decision(s):
+        parts.append(f"<div class='md decision'>{markdown(s['question'])}</div>")
     if s["agents"]:
-        parts.append(f"<details class=subagents open><summary>Subagents ({len(s['agents'])})</summary>{_agents_html(s, len(s['agents']))}</details>")
+        parts.append(f"<details class=subagents open><summary>Subagents ({len(s['agents'])})</summary>{_agents_html(s)}</details>")
     for work in s["work"]:
         files = "".join(f"<li>{label} · <code>{html.escape(path)}</code></li>"
                         for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed")) for path in work[key])
@@ -966,13 +1091,13 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         title = s["title"] or "(no prompt)"
         top = "<p><a href='/?g=all'>← All sessions</a></p>"
         actions = f'<div class=actions>{open_form(s)}<button class="alt resume" data-command="{html.escape(resume_command(s), quote=True)}">Copy resume command</button></div>'
-        title = s["prompt"] or title
+        title = _decision(s) if s["status"] == "waiting" else s["prompt"] or title
         actions += session_context(s)
     key = html.escape(s["tool"] + ":" + (agent["id"] if parent else s["id"]))
     review = " data-review" if not parent and s["status"] == "review" and not s["archived"] else ""
     changes = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s.get("work", []))
     actions += f"<section class=memory-slot data-memory='{key}' data-stamp='{s.get('ts',0)}' data-changes='{changes}'{review} hidden></section>"
-    body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
+    body = f"""{top}<article id=transcript><h1>{_inline(title)}</h1>
 <p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
 <input type=search autocomplete=off class=turn-search aria-label="Search transcript" placeholder="Search transcript"><span class=hits role=status></span>

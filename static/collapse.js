@@ -3,7 +3,8 @@
   const button = document.getElementById('collapse');
   const all = () => [...document.querySelectorAll('#results details[data-key]:not([hidden]),#transcript>.turn')];
   function sync() {
-    button.hidden = !all().length;
+    const sessionList = document.getElementById('matches-count');
+    button.hidden = !all().length || (sessionList && (all().length < 2 || Number(sessionList.dataset.visible) < 2));
     button.textContent = all().some(d => d.open) ? 'Collapse all' : 'Expand all';
   }
   button.onclick = () => {

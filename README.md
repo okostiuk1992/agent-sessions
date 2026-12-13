@@ -37,8 +37,10 @@ Use **Navigation** to collapse the sidebar or open the menu on a small screen.
 | Page | What it shows |
 |---|---|
 | Active | Sessions that need an answer, have stalled, or are running |
+| Working | Sessions with an active turn |
+| Favorites | Starred sessions in the selected project, including archived sessions |
 | All | Sessions from the last 24 hours, excluding archived sessions |
-| Waiting | Questions and approvals, with the longest wait first |
+| Waiting | Decision requests with expandable conversation context, sorted by longest wait |
 | Ready for review | Finished work that you have not reviewed |
 | Stalled | Unfinished turns with no updates for ten minutes |
 | Not pushed | Uncommitted and unpushed files for each session |
@@ -51,8 +53,12 @@ Use **Navigation** to collapse the sidebar or open the menu on a small screen.
 
 Press **⌘K** or **Ctrl+K** to find a page, project, or session. Session results follow the project selection.
 Use the arrow keys to select a result. Press Enter to open it.
-On a session list, use **Saved filters** to store a named search in this browser.
-Each saved filter includes the search text and applies to the selected project or **All projects**.
+Use **Filters** to select a status or show file overlaps.
+Select **Save view** to save search text, filters, sorting, and row density in this browser.
+For compact rows alone, use **Saved views** and select **Save current layout**.
+**Saved views** lists views for the selected project or **All projects**.
+Select a name to apply the view. The browser remembers the last applied view for that project selection.
+Use the menu beside a name to rename, update, or delete a view. Select **Reset** to stop applying it.
 
 Select a prompt to inspect its messages, subagents, and Git changes.
 Use **Full transcript** to open the session page. Press Escape to close the preview.
