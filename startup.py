@@ -82,7 +82,7 @@ def update_menu_bar_app():
 
 def build_menu_bar_app(restart=None):
     """Sign the replacement before moving the installed app."""
-    with tempfile.TemporaryDirectory(dir=os.path.dirname(TRAY_BUNDLE)) as folder:
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(TRAY_BUNDLE), prefix=".agent-sessions-") as folder:
         bundle = os.path.join(folder, "Agent Sessions.app")
         error = compile_menu_bar_app(bundle)
         if error:
