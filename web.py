@@ -617,7 +617,7 @@ def index_page(group, project=""):
     nav = navigation(tabs, group)
     heading = next(label for key, label, _ in tabs if key == group)
     if group == "overview":
-        groups = overview_html(sessions, tabs, day_chats, project)
+        groups = overview_html(sessions, tabs, day_chats, project) + "<section class=memory-slot data-memory=overview hidden></section>"
     elif group == "usage":
         groups = usage_html(everything)
     elif group == "activity":

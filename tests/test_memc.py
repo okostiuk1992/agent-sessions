@@ -19,8 +19,8 @@ class ConnectionTests(unittest.TestCase):
 
     def test_metadata(self):
         with patch.object(memc, "repository_digest", return_value="digest"):
-            rows = memc.metadata([dict(cwd="/tmp", tool="codex", id="sid", prompt="secret")])
-        self.assertEqual(rows, [{"project":"digest", "key":"codex:sid"}])
+            rows = memc.metadata([dict(cwd="/tmp", tool="codex", id="sid", status="waiting", prompt="secret")])
+        self.assertEqual(rows, [{"project":"digest", "key":"codex:sid", "status":"waiting"}])
 
     def test_absent(self):
         with patch.object(memc, "endpoints", return_value=[]):

@@ -6,7 +6,7 @@ import socket
 import stat
 import time
 
-from repos import repository_digest
+from repos import main_repo, repository_digest
 
 LIMIT = 2_000_000
 _feed = (0, None, {})
@@ -56,18 +56,25 @@ def metadata(sessions):
         if cwd not in digests:
             digests[cwd] = repository_digest(cwd)
         if digests[cwd]:
-            rows.append({"project": digests[cwd], "key": session["tool"] + ":" + session["id"]})
+            rows.append({"project": digests[cwd], "key": session["tool"] + ":" + session["id"],
+                         "status": "archived" if session.get("archived") else session["status"]})
     return rows
 
 
 def refresh(snapshot):
     global _feed
     paths = endpoints()
-    rows = metadata(snapshot()) if paths else []
+    sessions = snapshot() if paths else []
+    rows = metadata(sessions)
+    folders = {s["tool"] + ":" + s["id"]: s["cwd"] for s in sessions}
     for path in paths:
         try:
             projects = exchange(path, sessions=rows).get("projects")
             if isinstance(projects, dict):
+                for digest, project in projects.items():
+                    key = next((r["key"] for r in rows if r["project"] == digest), None)
+                    if key and isinstance(project, dict):
+                        project["label"] = main_repo(folders[key])
                 _feed = (time.monotonic() + 35, path, projects)
                 return
         except (OSError, ValueError, RecursionError):

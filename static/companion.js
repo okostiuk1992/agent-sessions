@@ -38,13 +38,28 @@
     return [element("strong", "MemConstruct"), ...(stats ? [summary(stats)] : []), action("Project overview", project.overview),
       ...tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task]))];
   }
+  function scoped() {
+    const filter = document.getElementById("proj")?.value;
+    return Object.values(projects).filter(p => !filter || p.label === filter);
+  }
+  function attention() {
+    const items = [];
+    for (const project of scoped()) {
+      if (!project.attention?.length) continue;
+      const row = element("div", "", "memory-line");
+      row.append(element("strong", project.label),
+        ...project.attention.map(item => action(item.count + " · " + item.label, item.link)));
+      items.push(row);
+    }
+    return items.length ? [element("h2", "MemConstruct · Needs attention"), ...items] : [];
+  }
   function render() {
     for (const slot of document.querySelectorAll("[data-memory]")) {
       if (painted.get(slot) === projects) continue;
       painted.set(slot, projects);
       const key = slot.dataset.memory;
       const project = Object.values(projects).find(p => Object.hasOwn(p.sessions, key));
-      const nodes = project ? session(project, key, slot.classList.contains("memory-summary")) : [];
+      const nodes = key === "overview" ? attention() : project ? session(project, key, slot.classList.contains("memory-summary")) : [];
       slot.hidden = !nodes.length;
       slot.replaceChildren(...nodes);
     }
