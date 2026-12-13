@@ -6,12 +6,6 @@ if(proj.value==='__more'){const m=proj.querySelector('[value=__more]');for(const
 proj.value=document.cookie.match(/project=([^;]*)/)?decodeURIComponent(RegExp.$1):'';try{proj.showPicker();}catch(e){}return;}
 document.cookie='project='+encodeURIComponent(proj.value)+';path=/;max-age=31536000;samesite=strict';location.reload();});
 const byId = id => document.getElementById(id);
-const theme = byId('theme');
-theme.value = ['light','dark'].includes(document.documentElement.dataset.theme) ? document.documentElement.dataset.theme : 'system';
-theme.onchange = () => {
-  document.documentElement.dataset.theme = theme.value;
-  localStorage.setItem('theme', JSON.stringify(theme.value));
-};
 const narrow = matchMedia('(max-width: 900px)');
 function showMenu(expanded) {
   document.querySelector('.workspace').classList.toggle('compact', !expanded);
@@ -96,10 +90,10 @@ function applyFields(values) {
   filter();
 }
 updateFilters();
-for (const field of fields) field.oninput = () => {
+for (const field of fields) field.addEventListener(field === q ? 'input' : 'change', () => {
   if (!activeFilters()) restoreGroups();
   filter();
-};
+});
 byId('clear').onclick = () => { applyFields({}); q.focus(); };
 if (byId('filters')) {
   const storageKey = 'filters:'+proj.value;
@@ -151,7 +145,7 @@ document.addEventListener('click', event => {
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
   const menu = document.querySelector('.more[open]');
-  if (menu) { menu.open = false; menu.querySelector('summary').focus(); }
+  if (menu) { event.stopImmediatePropagation(); menu.open = false; menu.querySelector('summary').focus(); }
 });
 
 function tick() {
@@ -194,7 +188,7 @@ function updateList(page) {
   tick();
   document.dispatchEvent(new Event('groupschanged'));
   for (const row of results.querySelectorAll('[data-session]')) {
-    if (row.dataset.session === anchor?.dataset.session && top < 0 && row.offsetHeight) {
+    if (row.dataset.session === anchor?.dataset.session && window.scrollY > 0 && row.offsetHeight) {
       window.scrollBy(0, row.getBoundingClientRect().top-top);
     }
     if (row.dataset.session === session && !focused.isConnected) {
@@ -215,6 +209,7 @@ async function refresh() {
       const page = parsePage(await readPage(location.pathname+location.search));
       if (!paused()) updateList(page);
     }
+    byId('live').title = '';
     byId('live').textContent = 'Live';
     byId('live').classList.remove('off');
   } catch (error) {
@@ -227,6 +222,12 @@ setInterval(refresh, 2000);
 
 const preview = byId('preview'), full = byId('full'), conversation = byId('conversation');
 let requestId = 0;
+const mobilePreview = matchMedia('(max-width:800px)');
+function lockBackground() {
+  const locked = !preview.hidden && mobilePreview.matches;
+  for (const element of document.querySelectorAll('.top,.tabs,#workspace> :not(.split),.list')) element.inert = locked;
+}
+mobilePreview.addEventListener('change', lockBackground);
 function markPreview() {
   for (const link of results.querySelectorAll('.latest')) {
     const current = !preview.hidden && link.href === full.href;
@@ -241,6 +242,7 @@ function closePreview() {
   const focus = results.querySelector('.selected .latest');
   requestId++;
   preview.hidden = true;
+  lockBackground();
   conversation.replaceChildren();
   markPreview();
   focus?.focus({preventScroll:true});
@@ -249,6 +251,7 @@ async function loadPreview(url, live = false) {
   const request = ++requestId;
   if (!live) {
     preview.hidden = false;
+    lockBackground();
     full.href = url;
     markPreview();
     conversation.textContent = 'Loading conversation…';
@@ -262,7 +265,7 @@ async function loadPreview(url, live = false) {
     article.querySelector('#collapse').remove();
     article.removeAttribute('id');
     if (live) {
-      if (conversation.contains(document.activeElement)) return;
+      if (conversation.contains(document.activeElement) || getSelection().toString()) return;
       const previous = new Map([...conversation.querySelectorAll('.turn')].map(d => [d.dataset.key,d.open]));
       for (const d of article.querySelectorAll('.turn')) {
         if (previous.has(d.dataset.key)) d.open = previous.get(d.dataset.key);
@@ -339,6 +342,17 @@ document.addEventListener('keydown', e => {
   }
   if (dialog.open && e.key === 'Enter' && e.target === quick) matches.firstChild?.click();
   if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
+  if (!dialog.open && e.target === byId('close-preview') && !mobilePreview.matches) {
+    const links = [...results.querySelectorAll('.latest')].filter(a => a.offsetHeight);
+    const index = links.findIndex(a => a.href === full.href);
+    if (index >= 0) {
+      e.preventDefault();
+      const next = links[(index+links.length+(e.key === 'ArrowDown' ? 1 : -1))%links.length];
+      loadPreview(next.href);
+      next.scrollIntoView({block:'nearest'});
+    }
+    return;
+  }
   if (!dialog.open && !e.target.matches('body,.latest,#q')) return;
   const links = [...document.querySelectorAll(dialog.open ? '#matches a' : '#results .latest')].filter(a => a.offsetHeight);
   if (!links.length) return;

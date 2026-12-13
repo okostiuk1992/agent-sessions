@@ -181,6 +181,16 @@ class Pages(unittest.TestCase):
         self.assertIn("other project one", page)
         self.assertNotIn("busy one", page)
 
+    def test_session_navigation_and_actions(self):
+        page = self.tab("all")
+        self.assertIn("aria-current=page", page)
+        self.assertIn("aria-label='More actions'", page)
+        self.assertIn("Hide locally", page)
+        self.assertIn("Archive in Codex", web.open_form(chat("c", "Ask", tool="codex")))
+        self.assertIn("id=presets", page)
+        self.assertIn("id=theme", page)
+        self.assertIn("data-agent='claude'", page)
+
     def test_chat_page(self):
         page = check(self, web.session_page(state._snapshot[0]))
         self.assertIn("<b>Done.</b>", page)

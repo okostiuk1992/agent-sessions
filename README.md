@@ -10,20 +10,38 @@ sessions-stop
 
 In Settings, turn on start at login and the menu bar icon. Or run `python3 sessions.py`. Python standard library only; it uses `git`, `gh` (pull requests), `osascript` (notifications) and `open`.
 
-## Tabs
+## Find a session
 
-| Tab | Shows |
+**Overview** shows pending decisions, failed checks, work in progress, and today's totals.
+Select a count to open the corresponding list. Select a project in the header to limit the results.
+Use **Navigation** to collapse the sidebar or open the menu on a small screen.
+
+| Page | What it shows |
 |---|---|
-| Active | Chats waiting for you (with the question and how long they have waited), stalled ones, and the ones working now |
-| All | Every chat from the last 24 hours |
-| Waiting | Chats that need an answer or an approval, longest waiting first |
-| Ready for review | Chats whose finished work you have not looked at; **Reviewed** or **Open** clears one until it does more |
-| Not pushed | Uncommitted and unpushed files, per chat |
-| Pull requests | All your open PRs across your `gh` accounts, by repository, with CI checks and review state |
-| Today | Per project: today's chats, your commits, PRs opened or merged, tokens |
-| Worktrees | Leftover git worktrees, and the command to remove the ones that are safe to remove |
+| Active | Sessions that need an answer, have stalled, or are running |
+| All | Sessions from the last 24 hours, excluding archived sessions |
+| Waiting | Questions and approvals, with the longest wait first |
+| Ready for review | Finished work that you have not reviewed |
+| Stalled | Unfinished turns with no updates for ten minutes |
+| Not pushed | Uncommitted and unpushed files for each session |
+| File overlaps | Sessions that changed the same unpushed files |
+| Pull requests | Open pull requests across your GitHub accounts, with filters for checks and reviews |
+| Worktrees | Extra Git worktrees and cleanup commands that you can copy |
+| Today | Sessions, commits, pull requests, and tokens for each project |
+| Activity | Up to 200 recent prompts and replies from the last 24 hours |
+| Usage | Today's reported tokens and cached input by project and agent, including archived sessions |
 
-Each row shows your latest prompt (the first one under it), the project, tokens used today, and the chat's sub-agents. Click a chat or a sub-agent for its history, newest first and formatted. **Open** resumes a chat in its own app, **Terminal** in a terminal.
+Press **⌘K** or **Ctrl+K** to find a page, project, or session. Session results follow the project selection.
+Use the arrow keys to select a result. Press Enter to open it.
+On a session list, use **Saved filters** to store a named search in this browser.
+Each saved filter includes the search text and applies to the selected project or **All projects**.
+
+Select a prompt to inspect its messages, subagents, and Git changes.
+Use **Full transcript** to open the session page. Press Escape to close the preview.
+**Open** resumes the session in its app. The **More actions** menu includes **Terminal**.
+**Open** and **Reviewed** clear the review request until the agent does more work.
+**Hide locally** hides a session only in Agent Sessions. **Archive in Codex** requests a Codex archive.
+If the Codex command fails, Agent Sessions hides the session locally.
 
 The page also warns when two chats edited the same files, when two active chats share one working folder, and when it cannot read a harness's data.
 
@@ -35,7 +53,7 @@ In **Settings → Startup**: start the page when you log in (macOS restarts it a
 
 macOS notifications when a chat starts waiting, stalls, is ready for review or overlaps another, when a PR's checks fail or a reviewer asks for changes, and when a data source breaks.
 
-To get them on your phone too, open **Settings** (⚙ in the header), set an ntfy topic (or make a random one) and subscribe to it in the [ntfy](https://ntfy.sh) app. The settings live in `phone.json` (git-ignored):
+To get them on your phone too, open **Settings** in the sidebar, set an ntfy topic (or make a random one) and subscribe to it in the [ntfy](https://ntfy.sh) app. The settings live in `phone.json` (git-ignored):
 
 ```json
 {"topic": "a-long-random-name", "server": "https://ntfy.sh", "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]}

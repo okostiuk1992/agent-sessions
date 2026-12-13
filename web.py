@@ -28,6 +28,10 @@ with open(os.path.join(STATIC, "style.css")) as _f:
     CSS = _f.read()
 
 
+with open(os.path.join(STATIC, "theme.js")) as _f:
+    THEME_JS = f"<script>{_f.read()}</script>"
+
+
 with open(os.path.join(STATIC, "page.js")) as _f:
     JS = _f.read()
 
@@ -156,12 +160,12 @@ def _rows(sessions, in_project=False, group=""):
             f"<tr data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-ts='{int(s['ts'])}'>"
             f"<td class=title><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
-            f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
+            f"<td><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
             f"<td class=muted><time title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
     return "".join(rows)
 
 
-TABLE_HEAD = "<thead><tr><th>Prompt</th><th>Harness · model</th><th>Last active</th><th></th></tr></thead>"
+TABLE_HEAD = "<thead><tr><th>Prompt</th><th>Agent · model</th><th>Last active</th><th></th></tr></thead>"
 
 
 _labels = {}  # project -> its short name, set from every project on the page
@@ -362,45 +366,47 @@ def settings_page(qs):
         f"<td><input type=checkbox switch class=bn-kind value={k} aria-label='{label}: in this browser'></td>"
         f"<td><input type=checkbox switch name=phone_kinds value={k}{on(k in phone_kinds)} aria-label='{label}: on your phone'></td></tr>"
         for k, (label, help_) in KIND_LABELS.items())
-    body = f"""<p><a href=/>← Overview</a></p>
-<header class=set-head><h1>Settings</h1><p class=muted>Where alerts about your chats go. Mac and phone settings are kept on this Mac; browser settings in this browser.</p></header>{note}
+    body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><a href=/>Back to overview</a>{THEME}</header>
+<header class=set-head><h1>Settings</h1><p class=muted>Choose which events need your attention and where to receive alerts.</p></header>
+<nav class=settings-nav aria-label="Settings sections"><a href=#alerts>Alerts</a><a href=#mac>This Mac</a>
+<a href=#startup>Startup</a><a href=#browser>Browser</a><a href=#phone>Phone</a></nav>{note}
 <form method=post action=/settings class=settings id=settings>
-<section class=card>
+<section class=card id=alerts>
 <h2>Where alerts go</h2>
 <table class=matrix><thead><tr><th scope=col>Alert</th>
 <th scope=col>Mac {chip(mac.get("off") is not True, "On", "Off")}</th>
 <th scope=col>Browser <span class='chip off' id=bn-chip>Off</span></th>
 <th scope=col>Phone {chip(bool(topic), "On", "Not set up")}</th></tr></thead>
 <tbody>{rows}</tbody></table>
-<p class='muted small'>Browser switches save at once. The others save with the button below.</p>
+<p class='muted small'>This browser saves its switches immediately. Select Save changes for Mac and phone settings.</p>
 </section>
 <div class=cards>
-<section class=card><h2>This Mac</h2>
+<section class=card id=mac><h2>This Mac</h2>
 <label class=line><input type=checkbox switch name=mac_on value=1{on(mac.get("off") is not True)}> Show notifications</label>
 <label class=line><input type=checkbox switch name=mac_sound value=1{on(mac.get("sound") is not False)}> Play a sound</label>
 <p class='muted small'>{MAC_SHOWN_BY[mac_app_status()]}</p>
 <div class=actions><button formaction=/settings/test/mac class=alt>Save and show a test</button></div></section>
-<section class=card><h2>Startup</h2>
+<section class=card id=startup><h2>Startup</h2>
 <label class=line><input type=checkbox switch name=login_start value=1{on(startup["login"])}> Start this page when you log in</label>
-<p class='muted small'>macOS starts it at login and restarts it after a crash; sessions-stop still stops it.</p>
+<p class='muted small'>macOS restarts the server after a crash. Use sessions-stop to stop it.</p>
 <label class=line><input type=checkbox switch name=menu_bar value=1{on(startup["tray"])}> Show an icon in the menu bar</label>
-<p class='muted small'>How many chats wait for you, and the ones to look at. The first time, building it takes a minute.</p></section>
-<section class=card><h2>This browser</h2>
-<p class=muted>Shows alerts while a tab of this page is open; a click opens the chat or pull request.</p>
+<p class='muted small'>The icon shows waiting sessions and review requests. The first build can take a minute.</p></section>
+<section class=card id=browser><h2>This browser</h2>
+<p class=muted>Keep a tab open to receive alerts. Select an alert to open its session or pull request.</p>
 <p id=bn-state class=state>Off in this browser.</p>
 <div class=actions><button type=button id=bn-on>Turn on</button><button type=button id=bn-off class=alt>Turn off</button>
 <button type=button id=bn-test class=alt>Show a test</button></div></section>
-<section class='card wide'><h2>Your phone <span class=muted>through <a href=https://ntfy.sh target=_blank rel=noopener>ntfy</a></span></h2>
+<section class='card wide' id=phone><h2>Your phone <span class=muted>through <a href=https://ntfy.sh target=_blank rel=noopener>ntfy</a></span></h2>
 <label class=field>Topic <span class=row><input name=topic id=topic value='{value(topic)}' placeholder='Empty: phone alerts off' pattern='[A-Za-z0-9_\\-]{{1,64}}' autocomplete=off spellcheck=false>
 <button type=button class=alt id=new-topic>New random topic</button><button type=button class=alt id=copy-topic>Copy</button></span></label>
-<p class='muted small'>Subscribe to this topic in the ntfy app. Anyone who knows it can read it on a public server: keep it long and random.</p>
+<p class='muted small'>Subscribe to this topic in the ntfy app. Anyone who knows the topic can read alerts on a public server. Use a long, random topic.</p>
 <div class=two>
 <label class=field>Server <input name=server value='{value(server)}' inputmode=url spellcheck=false></label>
 <label class=field>Access token <input type=password name=token autocomplete=off placeholder='{"Saved: leave empty to keep" if phone.get("token") else "Only for a server with access control"}'></label>
 </div>
 {"<label class=line><input type=checkbox switch name=clear_token value=1> Remove the saved token</label>" if phone.get("token") else ""}
 <fieldset><legend>Each alert says</legend>
-<label class=line><input type=radio name=detail value=brief{on(not phone.get("full"))}> The kind and project: “Waiting for you · solution-dashcare”</label>
+<label class=line><input type=radio name=detail value=brief{on(not phone.get("full"))}> The kind and project: “Waiting for you · project”</label>
 <label class=line><input type=radio name=detail value=full{on(phone.get("full"))}> Also the prompt or pull request title <span class=muted>(they pass through the ntfy server)</span></label></fieldset>
 <fieldset><legend>Quiet hours</legend>
 <label class=line><input type=checkbox switch name=quiet_on value=1{on(quiet)}> Hold alerts from
@@ -409,7 +415,7 @@ def settings_page(qs):
 <div class=actions><button formaction=/settings/test/phone class=alt>Save and send a test</button></div></section>
 </div>
 <div class=savebar id=savebar hidden><span>Unsaved changes</span><button type=button class=alt id=discard>Discard</button><button>Save changes</button></div>
-</form>{SETTINGS_JS}"""
+</form>{THEME_JS}{SETTINGS_JS}"""
     return page("Settings", body)
 
 
@@ -636,13 +642,13 @@ def index_page(group, project=""):
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
-<section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
+<section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{"All sessions" if group == "all" else heading}</h1>
 <div class=bar><input {"hidden" if group in ("overview", "today", "usage") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>
 {FILTERS if group in (*LISTS, "active", "archived") else ""}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
 <button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
-{SEARCH}<script>{JS}</script>{COLLAPSE[1]}"""
+{SEARCH}{THEME_JS}<script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
 
 
@@ -790,7 +796,7 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         title = s["prompt"] or title
         actions += session_context(s)
     body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
-<p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
+<p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
 <div class=bar data-version='{transcript_version(s) if parent else chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}</article>{CHAT_JS}{COLLAPSE[1]}"""
     return page(title, body)
