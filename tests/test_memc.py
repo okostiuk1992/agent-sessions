@@ -95,8 +95,15 @@ class ConnectionTests(unittest.TestCase):
                         data = response.read()
                         client.close()
                         return response.status, data
-                    with patch.object(memc, "projects", return_value={"sample":"private"}):
+                    with patch.object(memc, "projects", return_value={}) as projects:
+                        empty = post("/integration","wrong")
+                        self.assertEqual(post("/memory/open"), empty)
+                        projects.assert_not_called()
+                    with patch.object(memc, "projects", return_value={"sample":"private"}) as projects:
                         status, data = post("/integration","wrong")
+                        self.assertEqual((status, data), empty)
+                        self.assertEqual(post("/memory/open"), empty)
+                        projects.assert_not_called()
                         self.assertEqual(status,403)
                         self.assertNotIn(b"private",data)
                         with patch.object(memc, "redeem", side_effect=[False, True]):

@@ -1,6 +1,7 @@
 (() => {
   let projects = {};
   let access = stored(sessionStorage, "memory-access", "");
+  const ticket = new URLSearchParams(location.hash.slice(1)).get("memc");
   let locked = false;
   const painted = new WeakMap();
   const element = (tag, text, cls = "") => {
@@ -14,7 +15,7 @@
       body: new URLSearchParams(fields) });
     if (path === "/integration") {
       const wasLocked = locked;
-      locked = result.status === 403 && await result.text() === "locked";
+      locked = result.status === 403 && Boolean(access || ticket);
       if (locked !== wasLocked) projects = {};
     }
     if (!result.ok) throw new Error("Disconnected");
@@ -157,7 +158,6 @@
       node.nodeType === 1 && (node.matches("[data-memory]") || node.querySelector("[data-memory]"))))) render();
   }).observe(document.querySelector("main"), { childList: true, subtree: true });
   async function connect() {
-    const ticket = new URLSearchParams(location.hash.slice(1)).get("memc");
     if (ticket) {
       history.replaceState(null, "", location.pathname + location.search);
       const grant = await request("/memory/connect", { ticket }).catch(() => null);

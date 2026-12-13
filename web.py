@@ -900,7 +900,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, json.dumps({"access": MEMORY_ACCESS}), "application/json", private)
             access = self.headers.get("X-Memory-Access", "")
             if not secrets.compare_digest(access.encode(), MEMORY_ACCESS.encode()):
-                return self._send(403, "locked" if memc.projects() else "unavailable", "text/plain", private)
+                return self._send(403, "locked", "text/plain", private)
             data = (memc.projects() if self.path == "/integration" else
                     {"opened": memc.open_target(fields.get("key", [""])[0])})
             return self._send(200, json.dumps(data), "application/json", private)
