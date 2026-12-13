@@ -58,6 +58,18 @@ def metadata(sessions):
         if digests[cwd]:
             rows.append({"project": digests[cwd], "key": session["tool"] + ":" + session["id"],
                          "status": "archived" if session.get("archived") else session["status"]})
+        for agent in session.get("agents", []):
+            child = agent["session"]
+            if not child and not agent["log"]:
+                continue
+            folder = child["cwd"] if child else cwd
+            if folder not in digests:
+                digests[folder] = repository_digest(folder)
+            if digests[folder]:
+                tool = child["tool"] if child else session["tool"]
+                rows.append({"project": digests[folder], "key": tool + ":" + agent["id"],
+                             "parent": session["tool"] + ":" + session["id"],
+                             "status": "active" if agent["running"] else "idle"})
     return rows
 
 
@@ -67,6 +79,11 @@ def refresh(snapshot):
     sessions = snapshot() if paths else []
     rows = metadata(sessions)
     folders = {s["tool"] + ":" + s["id"]: s["cwd"] for s in sessions}
+    for s in sessions:
+        for agent in s.get("agents", []):
+            child = agent["session"]
+            if child:
+                folders[child["tool"] + ":" + agent["id"]] = child["cwd"]
     for path in paths:
         try:
             projects = exchange(path, sessions=rows).get("projects")

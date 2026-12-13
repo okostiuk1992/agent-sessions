@@ -31,3 +31,9 @@ class ConnectionTests(unittest.TestCase):
         with patch.object(memc, "_feed", (0, "old", {})), patch.object(memc, "exchange") as send:
             self.assertFalse(memc.open_target("a"*64))
             send.assert_not_called()
+
+    def test_subagent_identity(self):
+        agent = dict(id="child", running=False, session=dict(cwd="/child", tool="codex"))
+        with patch.object(memc, "repository_digest", side_effect=lambda path: path):
+            rows = memc.metadata([dict(cwd="/parent", tool="claude", id="sid", status="active", agents=[agent])])
+        self.assertEqual(rows[1], dict(key="codex:child", project="/child", status="idle", parent="claude:sid"))

@@ -819,8 +819,8 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         actions = f"<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>"
         title = s["prompt"] or title
         actions += session_context(s)
-        key = html.escape(s["tool"] + ":" + s["id"])
-        actions += f"<section class=memory-slot data-memory='{key}' hidden></section>"
+    key = html.escape(s["tool"] + ":" + (agent["id"] if parent else s["id"]))
+    actions += f"<section class=memory-slot data-memory='{key}' hidden></section>"
     body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
