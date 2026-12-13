@@ -9,7 +9,7 @@ table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:130px}table.
 .proj>summary{margin:12px 0 4px;display:flex;align-items:center;gap:0;padding:7px 12px;background:var(--panel);border-left:3px solid var(--accent);border-radius:6px}
 .proj h3{font-size:14px;font-weight:600;color:var(--ink);margin:0;display:inline}.proj:not([open])>summary{margin-bottom:0}
 .proj h3 .muted{font-weight:400}details[data-key=work] .proj>summary{border-left-color:var(--pink)}
-details[data-key=review]>summary h2{color:var(--green)}details[data-key=review] .proj>summary{border-left-color:var(--green)}.review{color:var(--green);margin-right:8px}.review::before{content:"✓ "}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
+details[data-key=review]>summary h2{color:var(--green)}details[data-key=review] .proj>summary{border-left-color:var(--green)}.review{color:var(--green);margin-right:8px}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}.top h1{margin:0}
 #proj{background:var(--panel);color:inherit;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;max-width:100%}
 .badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:999px;font-size:12px;font-weight:600;line-height:18px;text-align:center;color:var(--bg)}
@@ -432,3 +432,50 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
  #preset-panel{width:100%}
  .page-heading select{max-width:100%}
 }
+
+#review-tools,.review-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#review-tools{font-size:13px;color:var(--muted);margin:10px 0 16px}
+#review-tools progress{accent-color:var(--link);width:92px;height:7px}
+#review-tools details{margin-left:auto}
+#review-tools summary{cursor:pointer;color:var(--link)}
+#review-status{color:var(--text)}
+#workspace[data-group=review] .session-card{row-gap:7px;align-items:start}
+#workspace[data-group=review] .card-body{display:contents}
+#workspace[data-group=review] .card-heading{grid-area:1/1;align-self:center}
+#workspace[data-group=review] .card-body>:not(.card-heading,.card-state){grid-column:1/-1;margin:0}
+#workspace[data-group=review] .card-meta{grid-area:2/1;align-self:center}
+#workspace[data-group=review] .card-state{grid-area:2/2;justify-self:end;margin:0}
+#workspace[data-group=review] .open>button{background:transparent;color:var(--link);border:1px solid var(--border)}
+.review-actions{grid-column:1/-1;margin-top:4px}
+.review-actions button,#review-tools button{font-size:13px;padding:6px 10px}
+.dense .review-actions{margin-top:0}
+#workspace[data-group=review] .dense .session-card{row-gap:3px}
+#workspace[data-group=review] .dense .tokens{display:none}
+@container(max-width:740px){
+ #workspace[data-group=review] .session-card{grid-template-columns:minmax(0,1fr)}
+ #workspace[data-group=review] .card-state{grid-area:3/1;justify-self:start}
+ #workspace[data-group=review] .card-actions{grid-area:auto/1;order:2;margin:0;justify-content:space-between}
+ #workspace[data-group=review] .card-heading{grid-column:1}
+ .review-actions{gap:5px}
+ .review-actions button{padding-inline:7px;font-size:12px}
+}
+
+.proj:has(>.session-list){
+ margin-block:16px;border:1px solid var(--border);border-left:3px solid var(--accent);
+ border-radius:12px;background:var(--panel)
+}
+.proj:has(>.session-list)>summary{
+ margin:0;padding:10px 14px;border:0;border-radius:9px;
+ background:color-mix(in srgb,var(--tint) 62%,var(--panel));overflow-wrap:anywhere
+}
+.proj:has(>.session-list)[open]>summary{border-bottom-right-radius:0;border-bottom-left-radius:0}
+.proj:has(>.session-list)>summary:focus-visible{outline-offset:-2px}
+.proj:has(>.session-list)>summary::before{flex:none}
+.proj:has(>.session-list)>p{margin-inline:16px}
+.proj>.session-list{gap:0}
+.proj>.session-list>.session-card{
+ border:0;border-top:1px solid var(--border);border-radius:0;
+ padding-inline-start:clamp(12px,4cqi,30px);background:transparent
+}
+.proj>.session-list>.session-card.selected{box-shadow:inset 0 0 0 2px var(--link)}
+.proj>.session-list>.session-card:nth-last-child(1 of :not([hidden])){border-radius:0 0 11px 9px}

@@ -522,6 +522,24 @@ class Reviewed(unittest.TestCase):
         state.REVIEWED_FILE = os.path.join(TMP.name, "reviewed.json")
         self.addCleanup(setattr, state, "REVIEWED_FILE", old)
 
+    def test_batch_checks_all_revisions_before_writing(self):
+        chats = [dict(tool="claude", id=name, ts=123.25, status="review") for name in ("one", "two")]
+        targets = {"claude:one": "123.25", "claude:two": "123.25"}
+        stale = {**targets, "claude:two": "123.24"}
+        self.assertFalse(state.review_batch(chats, stale, "reviewed"))
+        self.assertFalse(state.review_batch(chats[:1], targets, "reviewed"))
+        self.assertNotIn("claude:one", state.reviewed())
+        self.assertTrue(state.review_batch(chats, targets, "reviewed"))
+        self.assertFalse(state.review_batch(chats, targets, "later"))
+        self.assertFalse(state.review_batch(chats, stale, "undo-reviewed"))
+        self.assertEqual(state.reviewed()["claude:one"], 123.25)
+        self.assertTrue(state.review_batch(chats, targets, "undo-reviewed"))
+        self.assertNotIn("claude:two", state.reviewed())
+        self.assertTrue(state.review_batch(chats, targets, "later"))
+        self.assertFalse(state.review_batch(chats, targets, "undo-reviewed"))
+        self.assertTrue(state.review_batch(chats, targets, "undo-later"))
+        self.assertNotIn("later:claude:one", state.reviewed())
+
     def test_cleared_until_newer_activity(self):
         now = time.time()
         s = {"tool": "claude", "id": "a", "ts": now - 60, "status": "review", "detail": "Ready"}

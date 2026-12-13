@@ -65,7 +65,7 @@ ARCHIVE_HINT = {"codex": "Archive in Codex (codex archive)", "claude": "Hide on 
 APP_NAMES = {"claude": "Claude", "codex": "Codex", "agy": "Antigravity"}
 
 
-def open_form(s):
+def open_form(s, direct=False):
     hidden = (f"<input type=hidden name=tool value={html.escape(s['tool'])}>"
               f"<input type=hidden name=id value='{html.escape(s['id'])}'>")
     archive_label = "Archive in Codex" if s["tool"] == "codex" else "Hide locally"
@@ -81,7 +81,7 @@ def open_form(s):
             f"<button name=where value=app>Open in {APP_NAMES[s['tool']]}</button>"
             "<details class=more><summary aria-label='More actions'>•••</summary><div>"
             f"<button name=where value=terminal class=alt title='Resume in Terminal'>Terminal</button>"
-            + review
+            + ("" if direct else review)
             + (f"<button formaction=/unarchive class=alt>Unarchive</button>" if s.get("archived") else
                f"<button formaction=/archive class=alt title='{ARCHIVE_HINT[s['tool']]}'>{archive_label}</button>")
             + "</div></details></form>")
@@ -158,10 +158,29 @@ def _prompt_context(s):
     return prompt
 
 
+def review_title(s, prompt):
+    def specific(text):
+        return text.strip().lower().rstrip(".!?") not in {
+            "", "do it", "do all", "do all of these", "yes", "ok", "continue", "go ahead", "fix it", "proceed"
+        }
+
+    if specific(prompt):
+        return prompt
+    for role, message, _ in reversed(s["messages"]):
+        if role == "user" and specific(_title(message)):
+            return _title(message)
+    if specific(s["title"]):
+        return s["title"]
+    edits = state.recent_edits(s)
+    return "Changes to " + os.path.basename(edits[0]) if edits else prompt
+
+
 def _card_text(s):
     waiting = s["status"] == "waiting"
     prompt = s["prompt"] or s["title"]
     focus = _decision(s) if waiting else prompt
+    if s["status"] == "review":
+        focus = review_title(s, prompt)
     title = _short_title(focus) or "Open conversation"
     context = []
     if waiting:
@@ -170,13 +189,13 @@ def _card_text(s):
         if s["question"] and s["question"] != focus:
             context.append(s["question"])
     full = _prompt_context(s)
-    if full and (waiting or title.endswith("…") or full != prompt):
+    if full and (waiting or focus != prompt or title.endswith("…") or full != prompt):
         context.append(full)
-    if s["title"] and not prompt.startswith(s["title"].rstrip("…")):
+    if s["title"] and focus != s["title"] and not prompt.startswith(s["title"].rstrip("…")):
         context.append("Started with · " + s["title"])
     if not context:
         return html.escape(title), ""
-    label = "Show conversation context" if waiting else "Show more"
+    label = "Show conversation context" if waiting else "Conversation context" if s["status"] == "review" else "Show more"
     content = "".join(f"<div class=md>{markdown(text[:CONTEXT_LIMIT])}</div>" for text in dict.fromkeys(context))
     if any(len(text) > CONTEXT_LIMIT for text in context):
         content += "<small>Open the transcript to read the full text.</small>"
@@ -216,19 +235,30 @@ def _overlap_details(s, paths):
             f"file{'s' if count != 1 else ''}</span> · View details</summary>{''.join(peers)}</details>")
 
 
+def review_actions(changes):
+    label = "Review changes" if changes else "Review session"
+    return (f"<div class=review-actions><button data-review=preview>{label}</button>"
+            "<button class=alt data-review=reviewed aria-keyshortcuts='Shift+R'>Mark reviewed</button>"
+            "<button class=alt data-review=later aria-keyshortcuts='Shift+L'>Review later</button></div>")
+
+
 def _rows(sessions, in_project=False, group=""):
     rows = []
     for s in sessions:
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
         when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
         paths = sorted({path for item in s["overlap"].values() for path in item["files"]})
-        work_terms = []
+        queue = group == "review"
+        edits = state.recent_edits(s) if queue else []
+        work_terms = [*edits, review_title(s, s["prompt"])] if queue else []
         for work in s["work"]:
             work_terms.extend([work["root"], work["branch"] or "", *work["dirty"], *work["unpushed"]])
         search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], s["detail"], s["question"], *s["models"], *paths, *work_terms]).lower(), quote=True)
         models = html.escape(json.dumps(s["models"]), quote=True)
         title, context = _card_text(s)
         status_line = _card_status(s, when)
+        if queue:
+            status_line = f"Last active <time title='{when}' data-time='{int(s['ts'])}'>{when}</time>"
         if group == "favorites" and s["archived"]:
             status_line += " · Archived"
         if s["children"]:
@@ -245,7 +275,14 @@ def _rows(sessions, in_project=False, group=""):
             names = ", ".join(c["prompt"][:40] for c in s["shared"])
             labels += (f"<span class=shared title='Agents in one folder can overwrite each other&#39;s changes. Give one its own git worktree.'>"
                        f"Same folder as: {html.escape(names)}</span>")
-        if group in ("work", "review", "later"):
+        if edits:
+            names = ", ".join(f"<code title='{html.escape(path)}'>{html.escape(os.path.basename(path))}</code>"
+                              for path in edits[:3])
+            more = f" and {len(edits)-3} more" if len(edits) > 3 else ""
+            if re.fullmatch(r"Finished: \d+ files? changed( since your last message)?", s["detail"] or ""):
+                note = ""
+            note += f"<div class=card-note>Edited since your last message · {names}{more}</div>"
+        elif group in ("work", "review", "later"):
             files = [f"<div class=files>{label} · <code>{html.escape(path)}</code></div>"
                      for w in s["work"] for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed"))
                      for path in w[key]]
@@ -262,15 +299,16 @@ def _rows(sessions, in_project=False, group=""):
         else:
             labels += _agents_html(s)
         project_tag = "" if in_project else project_html(project_of(s), parent=False)
+        actions = review_actions(edits or s["work"] or s["overlap"]) if queue else ""
         rows.append(
             f"<article class=session-card data-search='{search}' data-agent='{s['tool']}' data-models='{models}' data-state='{s['status']}' data-overlap='{int(bool(s['overlap']))}' data-session='{s['tool']}:{html.escape(s['id'])}' data-tokens='{s['tokens_today'][0]}' data-ts='{int(s['ts'])}'>"
             f"<div class=card-meta>{project_tag}<span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span>"
             f"<span>{html.escape(', '.join(s['models']))}</span>{_tokens_html(s)}</div>"
-            f"<div class=card-actions><button class='favorite alt' aria-label='Favorite session' aria-pressed=false>☆</button>{open_form(s)}</div>"
+            f"<div class=card-actions><button class='favorite alt' aria-label='Favorite session' aria-pressed=false>☆</button>{open_form(s, queue)}</div>"
             f"<div class=card-body><div class=card-state>{status_line}</div>"
             f"<div class=card-heading><button class=inspect aria-label=Preview aria-expanded=false>›</button>"
             f"<a class=latest href='/s?tool={s['tool']}&id={quote(s['id'])}'>{title}</a></div>"
-            f"{note}{context}{labels}<span class=memory-summary data-memory='{s['tool']}:{html.escape(s['id'])}' hidden></span></div></article>")
+            f"{note}{context}{labels}<span class=memory-summary data-memory='{s['tool']}:{html.escape(s['id'])}' hidden></span></div>{actions}</article>")
     return "".join(rows)
 
 
@@ -758,7 +796,7 @@ def overview_html(sessions, tabs, day_chats, project):
     teams = "".join(f"<p>{project_html(folder)} · {count} active sessions</p>"
                     for folder, count in concurrent.items() if count > 1)
     finished = sorted((s for s in sessions if s["status"] == "review"), key=lambda s: -s["ts"])
-    completed = _group("Recently finished", finished[:3], "review") if finished else ""
+    completed = _group("Recently finished", finished[:3], "finished") if finished else ""
     recent = _group("Working", working[:5], "working", heading=False) or "<p class=muted>No agents are working right now.</p>"
     return f"""<div class=overview><section><h2>Needs attention</h2><div class=attention>{items}</div></section>
 <section><h2>Today</h2><div class=totals>{usage}</div></section></div>
@@ -847,7 +885,7 @@ def index_page(group, project=""):
     if group not in ("activity", "usage", "overview", "failed", "active", "prs", "today", "worktrees", "archived", *LISTS):
         group = "active"
     day_chats = chats_today(everything)
-    tabs = [("active", "Active", sum(s["status"] in ("waiting", "stalled", "active") for s in sessions))]
+    tabs = [("active", "In progress", sum(s["status"] in ("waiting", "stalled", "active") for s in sessions))]
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     if project:
         tabs = [(k, label, sum(project in work_projects(s) for s in sessions) if k == "work" else n)
@@ -928,6 +966,12 @@ def index_page(group, project=""):
              f'<div class=bar><input type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}</div>')
     if group in ("overview", "today", "usage"):
         tools = "<input type=search id=q hidden>"
+    review_tools = """<div id=review-tools>
+<progress id=review-progress aria-label="Review progress"></progress><span id=review-count></span>
+<span role=status id=review-status></span><button class=alt id=undo-review hidden>Undo</button>
+<details><summary>Shortcuts</summary>Use J and K to select a session. Press Enter to preview it.
+Press Shift+R to mark it reviewed. Press Shift+L to review it later.</details>
+<button class=alt id=mark-all>Mark all reviewed</button></div>""" if group == "review" else ""
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
@@ -936,10 +980,11 @@ def index_page(group, project=""):
  aria-controls=links aria-valuemin=190 aria-valuemax=320 aria-valuenow=222></div>
 <section id=workspace data-group="{group}"><div id=health>{health}</div>
 <div class=page-heading><h1>{"All sessions" if group == "all" else heading}{'<span id=matches-count role=status></span>' if queue else ''}</h1>
+{'<button class=alt id=toggle-filters aria-controls=filters hidden>Search and filters</button>' if review_tools else ""}
 {sort}{COLLAPSE[0]}
 {('<button class=alt id=density aria-pressed=false>Compact rows</button>' if group in (*LISTS, "active", "archived", "overview") else "")}
 </div>
-{tools}
+{tools}{review_tools}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <div id=pane-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Preview width"
  aria-controls=preview aria-valuemin=36 aria-valuemax=60 aria-valuenow=46></div>
@@ -1050,6 +1095,10 @@ def _messages_html(turn, you="You"):
 
 def session_context(s):
     parts = []
+    edits = state.recent_edits(s) if s["status"] == "review" or s.get("review_choice") else []
+    if edits:
+        files = "".join(f"<li><code>{html.escape(path)}</code></li>" for path in edits)
+        parts.append(f"<details open><summary>Files edited since your last message ({len(edits)})</summary><ul>{files}</ul></details>")
     if s["status"] == "waiting" and s["question"] and s["question"] != _decision(s):
         parts.append(f"<div class='md decision'>{markdown(s['question'])}</div>")
     if s["agents"]:
@@ -1092,6 +1141,8 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         top = "<p><a href='/?g=all'>← All sessions</a></p>"
         actions = f'<div class=actions>{open_form(s)}<button class="alt resume" data-command="{html.escape(resume_command(s), quote=True)}">Copy resume command</button></div>'
         title = _decision(s) if s["status"] == "waiting" else s["prompt"] or title
+        if s["status"] == "review":
+            title = review_title(s, title)
         actions += session_context(s)
     key = html.escape(s["tool"] + ":" + (agent["id"] if parent else s["id"]))
     review = " data-review" if not parent and s["status"] == "review" and not s["archived"] else ""
@@ -1174,6 +1225,21 @@ class Handler(BaseHTTPRequestHandler):
         if origin not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
+        if self.path == "/review-batch":
+            if not 0 < length <= 262144:
+                return self._send(400, "Invalid review size.", "text/plain")
+            try:
+                payload = json.loads(self.rfile.read(length))
+            except (ValueError, RecursionError):
+                return self._send(400, "Invalid review.", "text/plain")
+            targets = payload.get("targets") if isinstance(payload, dict) else None
+            if not isinstance(targets, dict) or not targets or payload.get("decision") not in (
+                    "reviewed", "later", "undo-reviewed", "undo-later"):
+                return self._send(400, "Invalid review.", "text/plain")
+            if not state.review_batch(snapshot(refresh=True), targets, payload["decision"]):
+                return self._send(409, "The queue changed. Check the sessions and try again.", "text/plain")
+            snapshot(refresh=True)
+            return self._send(200, "OK", "text/plain")
         fields = parse_qs(self.rfile.read(min(length, 8192)).decode())
         if self.path in ("/integration", "/memory/open", "/memory/connect"):
             if origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Agent-Sessions") != "1":

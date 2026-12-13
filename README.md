@@ -36,7 +36,7 @@ Use **Navigation** to collapse the sidebar or open the menu on a small screen.
 
 | Page | What it shows |
 |---|---|
-| Active | Sessions that need an answer, have stalled, or are running |
+| In progress | Sessions that need an answer, have stalled, or are running |
 | Working | Sessions with an active turn |
 | Favorites | Starred sessions in the selected project, including archived sessions |
 | All | Sessions from the last 24 hours, excluding archived sessions |
@@ -63,6 +63,10 @@ Use the menu beside a name to rename, update, or delete a view. Select **Reset**
 Select a prompt to inspect its messages, subagents, and Git changes.
 Use **Full transcript** to open the session page. Press Escape to close the preview.
 **Open** resumes the session in its app. The **More actions** menu includes **Terminal**.
+In **Ready for review**, select **Review changes** to see the files the agent edited since your last message.
+Use J and K to select a session. Press Shift+R to mark it reviewed. Press Shift+L to review it later.
+**Mark all reviewed** applies to visible sessions in expanded groups. **Undo** reverses the last queue action until you leave the page or the session changes.
+
 Opening a session leaves its review pending. Select **Mark reviewed** to clear the request until the agent does more work.
 Select **Review later** to move the session to the deferred list. Use **Reopen review** in All to restore a request.
 **Hide locally** hides a session only in Agent Sessions. **Archive in Codex** requests a Codex archive.

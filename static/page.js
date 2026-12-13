@@ -373,12 +373,13 @@ async function readPage(url) {
 }
 const parsePage = text => new DOMParser().parseFromString(text, 'text/html');
 const tabs = document.querySelector('nav.tabs');
-const paused = () => document.hidden || getSelection().toString() || document.querySelector('.more[open],dialog[open]');
+let reviewBusy = false;
+const paused = () => reviewBusy || document.hidden || getSelection().toString() || document.querySelector('.more[open],dialog[open]');
 function updateList(page) {
   const focused = document.activeElement;
   const session = focused.closest('[data-session]')?.dataset.session;
   const rows = [...results.querySelectorAll('[data-session]')];
-  const anchor = rows.find(row => row.getBoundingClientRect().bottom > 0);
+  const anchor = rows.find(row => visibleSession(row) && row.getBoundingClientRect().bottom > 0);
   const cardKey = row => JSON.stringify([row.closest('[data-key]')?.dataset.key,row.dataset.session]);
   const expanded = new Map(rows.map(row=>[cardKey(row),
     [...row.querySelectorAll('details[open]')].map(d=>d.className)]));
@@ -475,7 +476,7 @@ function closePreview() {
   markPreview();
   focus?.focus({preventScroll:true});
 }
-async function loadPreview(url, live = false) {
+async function loadPreview(url, live = false, preferred = 'Conversation') {
   const request = ++requestId;
   if (!live) {
     preview.hidden = false;
@@ -502,7 +503,7 @@ async function loadPreview(url, live = false) {
       }
     }
     preview.style.setProperty('--preview-offset',preview.querySelector('.preview-head').offsetHeight+'px');
-    const active = live && conversation.querySelector('.pane-nav [aria-pressed=true]')?.textContent;
+    const active = live ? conversation.querySelector('.pane-nav [aria-pressed=true]')?.textContent : preferred;
     conversation.original = original;
     const search = article.querySelector('.turn-search');
     if (live && search) {
@@ -582,7 +583,7 @@ document.addEventListener('keydown', e => {
   if (dialog.open && e.key === 'Enter' && e.target === quick) matches.firstChild?.click();
   if (!['ArrowDown','ArrowUp'].includes(e.key)) return;
   if (!dialog.open && e.target === byId('close-preview') && !mobilePreview.matches) {
-    const links = [...results.querySelectorAll('.latest')].filter(a => a.offsetHeight);
+    const links = [...results.querySelectorAll('.latest')].filter(visibleSession);
     const index = links.findIndex(a => a.href === full.href);
     if (index >= 0) {
       e.preventDefault();
@@ -593,7 +594,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (!dialog.open && !e.target.matches('body,.latest,#q')) return;
-  const links = [...document.querySelectorAll(dialog.open ? '#matches a' : '#results .latest')].filter(a => a.offsetHeight);
+  const links = [...document.querySelectorAll(dialog.open ? '#matches a' : '#results .latest')].filter(visibleSession);
   if (!links.length) return;
   e.preventDefault();
   const i = links.indexOf(e.target);
@@ -742,8 +743,12 @@ function setupPanels(article, active) {
   article.append(unavailable);
   choose([...nav.children].some(b=>b.textContent===active)?active:'Conversation');
 }
+function visibleSession(element) {
+  return !element.closest('[hidden],details[data-key]:not([open])') && element.offsetHeight > 0;
+}
+
 function movePreview(step) {
-  const urls = [...new Set([...results.querySelectorAll('[data-session]:not([hidden]) .latest')].map(a=>a.href))];
+  const urls = [...new Set([...results.querySelectorAll('[data-session]:not([hidden]) .latest')].filter(visibleSession).map(a=>a.href))];
   const index = urls.indexOf(full.href);
   if (index < 0) return;
   loadPreview(urls[(index+step+urls.length)%urls.length]);
@@ -843,7 +848,7 @@ if(byId('sort-order')) {
        event.target.closest('input,textarea,select,[contenteditable],dialog'))return;
     const step=event.key==='j'?1:-1;
     if(!preview.hidden)return movePreview(step);
-    const links=[...results.querySelectorAll('.latest')].filter(a=>a.offsetHeight);
+    const links=[...results.querySelectorAll('.latest')].filter(visibleSession);
     const current=links.indexOf(document.activeElement.closest('[data-session]')?.querySelector('.latest'));
     links[current<0?0:(current+step+links.length)%links.length]?.focus();
   });
@@ -853,4 +858,122 @@ function allProjectOptions() {
   const projects = [...proj.options].filter(o => o.value !== '__more').map(o => [o.value,o.text]);
   if (proj.querySelector('[value=__more]')) projects.push(...JSON.parse(proj.dataset.more));
   return projects;
+}
+
+if (group === 'review') setupReviewQueue();
+
+function setupReviewQueue() {
+  const bulk = byId('mark-all'), undo = byId('undo-review'), status = byId('review-status');
+  const toggle = byId('toggle-filters'), filters = byId('filters');
+  const rows = () => [...results.querySelectorAll('.session-card')];
+  const visible = () => rows().filter(visibleSession);
+  const stamp = row => row.querySelector('[name=stamp]').value;
+  const link = row => row.querySelector('.latest');
+  const selected = () => rows().find(row => !preview.hidden && link(row).href === full.href);
+  let done = 0, last = null, expanded = false;
+
+  function sync() {
+    const total = new Set(rows().map(row => row.dataset.session)).size;
+    const count = new Set(visible().map(row => row.dataset.session)).size;
+    const progress = byId('review-progress');
+    progress.max = done + total || 1;
+    progress.value = done;
+    progress.hidden = !done && !total;
+    byId('review-count').textContent = done || total ? done+' of '+(done+total)+' handled' : '';
+    bulk.hidden = count < 2;
+    bulk.textContent = 'Mark all reviewed ('+count+')';
+    undo.hidden = !last;
+    toggle.hidden = total > 3 || activeFilters();
+    filters.hidden = !toggle.hidden && !expanded;
+    toggle.setAttribute('aria-expanded', String(!filters.hidden));
+    toggle.textContent = filters.hidden ? 'Search and filters' : 'Hide filters';
+  }
+  toggle.onclick = () => {
+    expanded = !expanded;
+    sync();
+    if (expanded) q.focus();
+  };
+  document.addEventListener('groupschanged', sync);
+  results.addEventListener('toggle', e => { if (e.target.matches('details[data-key]')) sync(); }, true);
+  sync();
+
+  async function decide(decision, items) {
+    if (reviewBusy || (!items && !last)) return;
+    const targets = items ? Object.fromEntries(items.map(row => [row.dataset.session, stamp(row)])) : last.targets;
+    const count = Object.keys(targets).length;
+    const current = visible(), index = current.indexOf(items?.[0]);
+    const remaining = current.filter(row => !Object.hasOwn(targets, row.dataset.session));
+    const next = remaining[index] || remaining.at(-1);
+    const top = items?.[0]?.getBoundingClientRect().top;
+    const shown = selected();
+    const advance = shown && items && Object.hasOwn(targets,shown.dataset.session);
+    const pane = conversation.querySelector('[data-pane]')?.dataset.pane;
+    reviewBusy = true;
+    status.textContent = 'Saving…';
+    try {
+      const response = await fetch('/review-batch', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({targets,decision})});
+      if (response.ok) {
+        done += items ? count : -count;
+        last = items ? {targets,decision} : null;
+        const action = !items ? 'restored' : decision === 'later' ? 'set aside for later' : 'marked reviewed';
+        status.textContent = count+' session'+(count===1?'':'s')+' '+action+'.';
+      } else if (response.status === 409) {
+        status.textContent = 'The queue changed. Check the sessions and try again.';
+        if (!items) last = null;
+      } else throw Error();
+      const page = parsePage(await readPage(location.pathname+location.search));
+      updateList(page);
+      if (!response.ok) return;
+      const target = visible().find(row => items ? row.dataset.session === next?.dataset.session :
+        Object.hasOwn(targets,row.dataset.session));
+      if (target) {
+        if (window.scrollY && top !== undefined) window.scrollBy(0,target.getBoundingClientRect().top-Math.max(8,top));
+        link(target).focus({preventScroll:true});
+        if (advance && preview.hidden) loadPreview(link(target).href,false,pane);
+      } else if (last) undo.focus({preventScroll:true});
+    } catch {
+      status.textContent = 'Could not verify the queue. Refresh to check the result.';
+    } finally {
+      reviewBusy = false;
+      sync();
+    }
+  }
+  bulk.onclick = () => {
+    const items = visible();
+    const count = new Set(items.map(row => row.dataset.session)).size;
+    if (count > 1 && confirm('Mark all '+count+' visible sessions as reviewed? Hidden sessions will stay in the queue.')) {
+      decide('reviewed',items);
+    }
+  };
+  undo.onclick = () => { if (last) decide('undo-'+last.decision); };
+  results.addEventListener('click', event => {
+    const button = event.target.closest('button[data-review]');
+    if (!button) return;
+    const row = button.closest('.session-card');
+    if (button.dataset.review === 'preview') loadPreview(link(row).href,false,'Changes');
+    else decide(button.dataset.review,[row]);
+  });
+  preview.addEventListener('submit', event => {
+    const form = event.target;
+    const path = event.submitter?.getAttribute('formaction') || form.getAttribute('action');
+    if (!['/reviewed','/later'].includes(path)) return;
+    event.preventDefault();
+    const row = selected(), fields = new FormData(form);
+    if (!row || stamp(row) !== fields.get('stamp') ||
+        row.dataset.session !== fields.get('tool')+':'+fields.get('id')) {
+      status.textContent = 'The session changed. Reopen the preview.';
+      return;
+    }
+    decide(path.slice(1),[row]);
+  });
+  document.addEventListener('keydown', event => {
+    if (!event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.repeat ||
+        document.querySelector('dialog[open],.more[open]') ||
+        event.target.closest('input,textarea,select,[contenteditable]')) return;
+    const row = event.target.closest('.session-card') || (preview.contains(event.target) && selected());
+    if (!row || !visibleSession(row) || !['R','L'].includes(event.key)) return;
+    event.preventDefault();
+    decide(event.key === 'R' ? 'reviewed' : 'later',[row]);
+  });
 }

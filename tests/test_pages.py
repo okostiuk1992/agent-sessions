@@ -74,6 +74,26 @@ class Pages(unittest.TestCase):
     def tab(self, group, project=""):
         return check(self, web.index_page(group, project))
 
+    def test_review_card_uses_context_and_recent_files(self):
+        item = chat("ready", "do it", status="review", title="First task")
+        item["messages"].insert(0, ("user", "Repair the invoice export", "2026-12-11T08:00:00Z"))
+        since = web._epoch(item["messages"][1][2])
+        item["edited"] = {"old.py": (since - 1, "", ""), "src/new&file.py": (since + 1, "", "")}
+        state._snapshot = [item]
+        page = self.tab("review")
+        self.assertIn("id=review-tools", page)
+        card = web._rows([item], group="review")
+        self.assertIn(">Repair the invoice export</a>", card)
+        self.assertIn("Conversation context", card)
+        self.assertIn("do it", card)
+        self.assertIn("Review changes", card)
+        self.assertIn("new&amp;file.py", card)
+        self.assertNotIn("old.py", card)
+        self.assertNotIn("Ready for review", card)
+        self.assertEqual(card.count("Mark reviewed"), 1)
+        self.assertIn("src/new&amp;file.py", web.session_context(item))
+        self.assertNotIn("id=review-tools", self.tab("all"))
+
     def test_every_tab_renders(self):
         expect = {"active": ["busy one", "asks one", "reviewer"], "all": ["busy one", "ready one", "unpushed one"],
                   "waiting": ["asks one", "Which repo?", "class=since"], "review": ["ready one", "Mark reviewed", "Review later"],

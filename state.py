@@ -9,6 +9,7 @@ import shlex
 import sqlite3
 import subprocess
 import time
+import threading
 from datetime import datetime, timedelta
 import tempfile
 from urllib.parse import quote
@@ -46,7 +47,15 @@ def set_hidden(key, hide):
     _save_hidden(keys)
 
 
+_mark_lock = threading.RLock()
+
+
 def prune_marks(sessions, now):
+    with _mark_lock:
+        _prune_marks(sessions, now)
+
+
+def _prune_marks(sessions, now):
     """Forget archive and Reviewed marks older than a day whose chats no
     longer show up: they have left the page anyway. The watcher runs this
     after each scan, so building the snapshot never writes files."""
@@ -64,7 +73,8 @@ REVIEWED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "review
 def reviewed():
     """Chats you marked reviewed or deferred, "tool:id" -> the chat's last
     activity then. Ready for review stays cleared until it has newer activity."""
-    return _read_json(REVIEWED_FILE) or {}
+    with _mark_lock:
+        return _read_json(REVIEWED_FILE) or {}
 
 
 def _save_reviewed(marks):
@@ -72,16 +82,42 @@ def _save_reviewed(marks):
         json.dump(dict(sorted(marks.items())), f, indent=0)
 
 
-def mark_reviewed(s, decision="reviewed"):
-    key = f"{s['tool']}:{s['id']}"
-    marks = reviewed()
+def _set_mark(marks, key, stamp, decision):
     marks.pop(key, None)
     marks.pop("later:" + key, None)
     if decision == "reviewed":
-        marks[key] = s["ts"]
+        marks[key] = stamp
     elif decision == "later":
-        marks["later:" + key] = s["ts"]
-    _save_reviewed(marks)
+        marks["later:" + key] = stamp
+
+
+def mark_reviewed(s, decision="reviewed"):
+    with _mark_lock:
+        marks = reviewed()
+        _set_mark(marks, f"{s['tool']}:{s['id']}", s["ts"], decision)
+        _save_reviewed(marks)
+
+
+def review_batch(chats, targets, decision):
+    """Check every displayed revision before saving any review decisions."""
+    with _mark_lock:
+        marks = reviewed()
+        current = {f"{s['tool']}:{s['id']}": s for s in chats if not s.get("archived")}
+        for key, stamp in targets.items():
+            chat = current.get(key)
+            if not chat or str(chat["ts"]) != stamp:
+                return False
+            if decision in ("undo-reviewed", "undo-later"):
+                prefix = "later:" if decision == "undo-later" else ""
+                if marks.get(prefix + key) != chat["ts"]:
+                    return False
+            elif (decision not in ("reviewed", "later") or chat["status"] != "review"
+                  or max(marks.get(key, -1), marks.get("later:" + key, -1)) >= chat["ts"]):
+                return False
+        for key in targets:
+            _set_mark(marks, key, current[key]["ts"], decision)
+        _save_reviewed(marks)
+        return True
 
 
 def apply_reviewed(sessions, now):
@@ -400,6 +436,12 @@ def hold_for_side_sessions(sessions, records, now):
             s["status"], s["detail"] = "idle", ""
 
 
+def recent_edits(s):
+    """Files the session edited since the latest user message, including committed work."""
+    since = max((_epoch(ts) or 0 for role, _, ts in s["messages"] if role == "user"), default=0)
+    return [path for path, (at, *_rest) in s.get("edited", {}).items() if at > since]
+
+
 def finished_with_edits(s, now):
     """For harnesses without a review status of their own: the agent's turn
     has ended, it edited files since your last prompt, and nothing is still
@@ -408,8 +450,7 @@ def finished_with_edits(s, now):
         return ""
     if not s["messages"] or s["messages"][-1][0] != "assistant":
         return ""
-    since = max((_epoch(ts) or 0 for role, _, ts in s["messages"] if role == "user"), default=0)
-    changed = [path for path, (at, *_rest) in s["edited"].items() if at > since]
+    changed = recent_edits(s)
     if not changed:
         return ""
     return f"Finished: {len(changed)} file{'s' if len(changed) != 1 else ''} changed since your last message"
