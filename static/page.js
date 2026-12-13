@@ -566,7 +566,7 @@ function organizeRows() {
   }
   const shortcuts=byId('pins');
   shortcuts.replaceChildren();
-  if(proj.value)shortcut(shortcuts,pins.has(proj.value)?'Unpin project':'Pin project',()=>flip(pins,'pinned-projects',proj.value));
+  if(proj.value)shortcut(shortcuts,pins.has(proj.value)?'Unpin project':'Pin project',()=>{flip(pins,'pinned-projects',proj.value);byId('pins').firstChild.focus();});
   for(const [path,name] of allProjectOptions()) {
     if(path!==proj.value&&pins.has(path))shortcut(shortcuts,name,()=>{
       if(![...proj.options].some(o=>o.value===path))proj.add(new Option(name,path));
@@ -583,6 +583,7 @@ function organizeRows() {
     row.dataset.initial??=index;
     const button=row.querySelector('.favorite');
     const on=favorites.has(row.dataset.session);
+    button.setAttribute('aria-label','Favorite session · '+row.querySelector('.latest').textContent);
     button.textContent=on?'★':'☆';
     button.setAttribute('aria-pressed',String(on));
     button.onclick=()=>{flip(favorites,'favorites',row.dataset.session);button.focus();};
@@ -601,7 +602,7 @@ if(byId('sort-order')) {
     const step=event.key==='j'?1:-1;
     if(!preview.hidden)return movePreview(step);
     const links=[...results.querySelectorAll('.latest')].filter(a=>a.offsetHeight);
-    const current=links.indexOf(document.activeElement);
+    const current=links.indexOf(document.activeElement.closest('tr')?.querySelector('.latest'));
     links[current<0?0:(current+step+links.length)%links.length]?.focus();
   });
 }

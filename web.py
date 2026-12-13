@@ -137,7 +137,11 @@ def _rows(sessions, in_project=False, group=""):
         project = s["cwd"].replace(HOME, "~") if s["cwd"] else ""
         when = _local_time(s["updated"], "%Y-%m-%d %H:%M")
         paths = sorted({path for item in s["overlap"].values() for path in item["files"]})
-        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"], *paths]).lower(), quote=True)
+        work_terms = []
+        if group == "work":
+            for work in s["work"]:
+                work_terms.extend([work["root"], work["branch"] or "", *work["dirty"], *work["unpushed"]])
+        search = html.escape(" ".join([s["prompt"], s["title"], project, s["tool"], *s["models"], *paths, *work_terms]).lower(), quote=True)
         models = html.escape(json.dumps(s["models"]), quote=True)
         first = f"<div class=first>Started with · {html.escape(s['title'])}</div>" if s["title"] and s["title"] != s["prompt"] and not (s["title"].endswith("…") and (s["prompt"] or "").startswith(s["title"][:-1])) else ""
         dot = "<span class=live role=img aria-label='Active now' title='Active now'></span>" if s["status"] == "active" else ""
@@ -167,7 +171,7 @@ def _rows(sessions, in_project=False, group=""):
         if group == "work":
             labels += "".join(f"<div class=files>{html.escape(label)} · <code>{html.escape(path)}</code></div>"
                               for w in s["work"] for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed"))
-                              for path in w[key][:3])
+                              for path in w[key])
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         labels += _agents_html(s)
         rows.append(
@@ -207,6 +211,34 @@ def _project_section(key, name, count, table):
     """A project's collapsible heading over its table."""
     return (f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
             f"<summary><h3>{project_html(name)} <span class=count>{count}</span></h3></summary>{table}</details>")
+
+
+def work_groups(sessions, project, prs):
+    branches = {}
+    for chat in sorted(sessions, key=lambda s: -s["ts"]):
+        for work in chat["work"]:
+            repo = state.main_repo(work["root"])
+            if project and repo != project:
+                continue
+            key = (repo, work["branch"] or "", work["root"])
+            branches.setdefault(key, []).append(dict(chat, work=[work]))
+    sections = []
+    for (repo, branch, root), chats in branches.items():
+        links = []
+        for pr, _ in prs or []:
+            if not branch or pr["branch"] != branch or pr["repo"].lower() not in state.github_repos(repo):
+                continue
+            checks = pr["checks"] or "unknown"
+            review = PR_REVIEW.get(pr["review"], "")
+            links.append(f"<a href='{html.escape(pr['url'])}' target=_blank rel=noopener>#{pr['number']} "
+                         f"{html.escape(pr['title'])}</a> <span class='tag c-{html.escape(checks)}'>checks {html.escape(checks)}</span> {review}")
+        key = html.escape(json.dumps([repo, branch, root]))
+        location = f" · {html.escape(root.replace(HOME, '~'))}" if root.replace(HOME, "~") != repo else ""
+        sections.append(f"<details class=proj data-key='work:{key}' open><summary><h3>{project_html(repo)} · "
+                        f"<code>{html.escape(branch or 'Detached HEAD')}</code>{location} <span class=count>{len(chats)}</span></h3></summary>"
+                        + "".join(f"<p>{link}</p>" for link in links)
+                        + f"<table>{TABLE_HEAD}<tbody>{_rows(chats, True, 'work')}</tbody></table></details>")
+    return "".join(sections)
 
 
 def overlap_groups(sessions):
@@ -330,7 +362,7 @@ def _worktrees_html(trees):
             elif t["status"] == "safe":
                 state_html, command = "<span class=review>safe to remove</span>", f"git -C {shlex.quote(t['main'])} worktree remove {shlex.quote(t['path'])}"
             else:
-                state_html, command = f"<span class=work>{', '.join(t['reasons'])}</span>", ""
+                state_html, command = f"<span class=work>Keep · {', '.join(t['reasons'])}</span>", ""
             idle = f"last commit {datetime.fromtimestamp(t['at']):%b %-d, %H:%M}" if t["at"] else ""
             copy = f"<div class=command><code>{html.escape(command)}</code><button class=alt>Copy command</button></div>" if command else ""
             search = html.escape(f"{t['branch']} {t['path']} {name}".lower(), quote=True)
@@ -662,6 +694,9 @@ def index_page(group, project=""):
     day_chats = chats_today(everything)
     tabs = [("active", "Active", sum(s["status"] in ("waiting", "stalled", "active") for s in sessions))]
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
+    if project:
+        tabs = [(k, label, sum(project in work_projects(s) for s in sessions) if k == "work" else n)
+                for k, label, n in tabs]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     tabs.extend([("today", "Today", len(day_chats)), ("activity", "Activity", None), ("usage", "Usage", None)])
     trees = list_worktrees(all_projects if not project else [project], sessions)
@@ -681,6 +716,8 @@ def index_page(group, project=""):
         groups = activity_html(sessions)
     elif group == "failed":
         groups = _pr_table(failed) if failed != [] else "<p class=muted>No open pull requests have failed checks.</p>"
+    elif group == "work":
+        groups = work_groups(sessions, project, prs) or f"<p class=muted>{LISTS[group][-1]}</p>"
     elif group == "overlap":
         groups = overlap_groups(sessions) or f"<p class=muted>{LISTS[group][-1]}</p>"
     elif group == "active":
