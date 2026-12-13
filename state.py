@@ -159,6 +159,9 @@ RECENT = 24 * 3600  # show chats with activity in the last day
 STALE = 10 * 60  # an open turn with no writes for this long was interrupted, not running
 
 
+APP_APPROVAL = 15  # Codex opens an app within 10 s; a call that takes longer waits for you to allow the app
+
+
 REVIEW_RUN_LIMIT = 30 * 60  # a background review with no task notification by then died with its chat
 IDLE = 60  # seconds without activity before a finished turn counts as finished
 
@@ -212,6 +215,8 @@ def waiting_question(s):
         return ""
     if s["question"] or s["approval"]:
         return s["question"] or s["approval"]
+    if s["app_request"]:
+        return s["app_request"][1]
     if not s["messages"] or s["messages"][-1][0] != "assistant":
         return ""
     last = asks(s["messages"][-1][1])[1] or _last_paragraph(s["messages"][-1][1])
@@ -354,6 +359,8 @@ def waiting_reason(s, now, record=None):
     if s["ask"]:
         return s["ask"]
     if s["approval"]:  # Antigravity holds a step for you to allow
+        return "Waiting for your approval"
+    if s["app_request"] and now - s["app_request"][0] > APP_APPROVAL:  # Codex records the request nowhere, only the unfinished call
         return "Waiting for your approval"
     if record is not None:
         return desktop_waiting(record)

@@ -127,6 +127,14 @@ class RealCases(unittest.TestCase):
     def test_codex_request_to_act(self):
         self.assertEqual(self.status("codex:codex-sign-in"), ("waiting", "Needs you to act"))
 
+    def test_codex_app_waiting_for_approval(self):
+        self.assertEqual(self.status("codex:codex-app-approval"), ("waiting", "Waiting for your approval"))
+        self.assertEqual(self.chats["codex:codex-app-approval"]["question"], "Let Codex use TextEdit?\nPreparing a text backup")
+
+    def test_codex_app_that_just_started_opening_is_active(self):
+        s = {**self.chats["codex:codex-app-approval"], "app_request": (self.now - 5, "Let Codex use TextEdit?"), "mtime": self.now - 5}
+        self.assertEqual(state.chat_status(s, self.now, None), ("active", ""))
+
     def test_codex_advice_is_not_a_request(self):
         self.assertEqual(self.status("codex:codex-advice"), ("idle", ""))
 

@@ -103,7 +103,7 @@ def _last_paragraph(text):
 def _new_session(tool, path, sid=""):
     return {"tool": tool, "id": sid, "cwd": "", "models": [], "messages": [], "pending": {}, "done": set(), "turn_open": False,
             "prs": set(), "edited": {}, "asked": {}, "tokens": {}, "review_calls": [], "background_reviews": {}, "ask": "", "approval": "",
-            "parent": "", "agent": "", "task": "", "review_run": "", "started": None, "updated": _iso(os.path.getmtime(path))}
+            "app_request": None, "parent": "", "agent": "", "task": "", "review_run": "", "started": None, "updated": _iso(os.path.getmtime(path))}
 
 
 def _add_tokens(s, stamp, total, cached):
@@ -236,8 +236,18 @@ def parse_claude(path, sidechain=False):
 SPAWNED = "You are now a newly spawned child agent"
 
 
+GET_APP = re.compile(r"""\bcua\.getApp\(\s*(?:['"]([^'"]+)['"])?""")
+
+
+def app_request(args):
+    """What a Codex computer-use script that opens an app asks for, or "" for any other script."""
+    app = GET_APP.search(str(args.get("code") or ""))
+    return "\n".join(filter(None, [f"Let Codex use {app[1] or 'an app'}?", str(args.get("title") or "")])) if app else ""
+
+
 def parse_codex(path):
     s = _new_session("codex", path)
+    app_calls = {}  # computer-use calls that open an app: call id -> (time, what it asks)
     for line in _lines(path):
         s["prs"].update(PR_URL.findall(line))
         try:
@@ -283,6 +293,8 @@ def parse_codex(path):
                 args = json.loads(code) if p.get("arguments") else {}
             except ValueError:
                 args = {}
+            if p.get("name") == "js" and isinstance(args, dict) and (request := app_request(args)):
+                app_calls[p.get("call_id")] = (_epoch(d.get("timestamp")) or 0, request)
             command = (args.get("cmd") or args.get("command") or "") if isinstance(args, dict) else ""
             command = " ".join(command) if isinstance(command, list) else command
             for written in shell_writes(command or code, (args.get("workdir") if isinstance(args, dict) else "") or s["cwd"]):
@@ -309,6 +321,8 @@ def parse_codex(path):
                 continue
             if p["role"] == "assistant" or _is_prompt(text):
                 s["messages"].append((p["role"], text, d.get("timestamp", "")))
+    if s["turn_open"]:
+        s["app_request"] = next((request for call, request in app_calls.items() if call not in s["done"]), None)
     s["pending"] = _unfinished(s)
     if not s["id"]:
         raise ValueError("no session_meta with an id")  # every Codex file starts with one: the format changed
@@ -416,7 +430,7 @@ def antigravity_sessions():
                           "title": title, "messages": [("user", preview, "")], "steps": steps,
                           "pending": [], "mtime": stamp, "question": "", "ask": "", "tokens": {}, "review_calls": [], "background_reviews": {},
                           "turn_open": status == "CASCADE_RUN_STATUS_RUNNING" or bool(busy), "prs": set(), "edited": {},
-                          "approval": approval_request(raw), "parent": "", "agent": "", "task": "", "review_run": "", "started": None}
+                          "approval": approval_request(raw), "app_request": None, "parent": "", "agent": "", "task": "", "review_run": "", "started": None}
             found[cid]["created"] = _created(raw)
             if depth:  # a sub-agent the chat started: listed under it
                 found[cid].update(parent=parent, agent=agent or "sub-agent", task=title or preview or "")

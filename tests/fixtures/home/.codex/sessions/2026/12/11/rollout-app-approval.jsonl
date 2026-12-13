@@ -1,0 +1,5 @@
+{"timestamp": "@-600@", "type": "session_meta", "payload": {"id": "codex-app-approval", "cwd": "/work/app", "originator": "Codex Desktop", "source": "vscode", "thread_source": "user", "git": {"branch": "main"}}}
+{"timestamp": "@-402@", "type": "turn_context", "payload": {"cwd": "/work/app", "model": "gpt-test"}}
+{"timestamp": "@-402@", "type": "event_msg", "payload": {"type": "task_started"}}
+{"timestamp": "@-401@", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Back up the draft"}]}}
+{"timestamp": "@-400@", "type": "response_item", "payload": {"type": "function_call", "status": "completed", "name": "js", "namespace": "mcp__cua_repl", "arguments": "{\"code\":\"const textApp=await cua.getApp('TextEdit')\",\"title\":\"Preparing a text backup\"}", "call_id": "call_1"}}

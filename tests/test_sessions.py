@@ -487,7 +487,7 @@ class Questions(unittest.TestCase):
         self.assertNotEqual(state.chat_version(s), state.chat_version({**s, "status": "waiting", "detail": "Asked you a question"}))
 
     def test_last_paragraph_when_no_question_tool(self):
-        s = {"status": "waiting", "detail": "Asked you a question", "question": "", "approval": "",
+        s = {"status": "waiting", "detail": "Asked you a question", "question": "", "approval": "", "app_request": None,
              "messages": [("assistant", "Found two bugs.\n\nFix both now, or only the first?", "")]}
         self.assertEqual(state.waiting_question(s), "Fix both now, or only the first?")
         self.assertEqual(state.waiting_question({**s, "detail": "Fix both now, or only the first?"}), "")  # same as the reason
