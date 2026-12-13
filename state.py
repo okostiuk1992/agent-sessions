@@ -568,13 +568,14 @@ def transcript_version(sub):
 
 def version():
     """A digest of what the page shows, so an open page reloads only when it changes."""
-    shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"][:16], s["models"], s["tokens_today"], s["status"], s["detail"], s["question"],
+    shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"], len(s["messages"]),
+              s["models"], s["tokens_today"], s["status"], s["detail"], s["question"],
               s["children"], s["archived"], sorted(s["overlap"]), [c["key"] for c in s["shared"]],
               [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
            for pr, chats in _open_prs or []] if _open_prs is not None else None
-    return hashlib.sha1(json.dumps([shown, prs, sorted(health_problems())], default=str).encode()).hexdigest()[:16]
+    return hashlib.sha1(json.dumps([shown, prs, _prs_today, sorted(health_problems())], default=str).encode()).hexdigest()[:16]
 
 
 # --- Projects, Today and worktrees: what the pages show, decided here ---------

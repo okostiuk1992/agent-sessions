@@ -203,6 +203,13 @@ class Pages(unittest.TestCase):
         self.assertIn("1 tool call", page)
         self.assertNotIn("Open in Claude", page)
 
+    def test_reply_in_the_same_minute_refreshes_the_preview(self):
+        session = state._snapshot[0]
+        before = state.version()
+        session["updated"] = "2026-12-11T09:00:30+00:00"
+        session["messages"] = [*session["messages"], ("assistant", "Complete.", session["updated"])]
+        self.assertNotEqual(before, state.version())
+
     def test_version_follows_what_pages_show(self):
         before = state.version()
         next(c for c in state._snapshot if c["id"] == "w").update(status="idle", detail="")

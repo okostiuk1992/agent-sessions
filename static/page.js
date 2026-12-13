@@ -171,6 +171,7 @@ function updateList(page) {
   const session = focused.closest('[data-session]')?.dataset.session;
   const rows = [...results.querySelectorAll('[data-session]')];
   const anchor = rows.find(row => row.getBoundingClientRect().bottom > 0);
+  const oldGroups = new Map([...groups()].map(d => [d.dataset.key,d.open]));
   const top = anchor?.getBoundingClientRect().top;
   for (const id of ['links','health','usage','results']) {
     const target = byId(id), incoming = page.getElementById(id);
@@ -185,6 +186,9 @@ function updateList(page) {
   updateFilters();
   restoreGroups();
   filter();
+  for (const d of groups()) {
+    if (oldGroups.has(d.dataset.key)) d.open = oldGroups.get(d.dataset.key);
+  }
   tick();
   document.dispatchEvent(new Event('groupschanged'));
   for (const row of results.querySelectorAll('[data-session]')) {
@@ -196,7 +200,7 @@ function updateList(page) {
     }
   }
   markPreview();
-  if (!preview.hidden) loadPreview(full.href, true);
+  if (!preview.hidden && !paused()) loadPreview(full.href, true);
   tabs.dataset.version = page.querySelector('nav.tabs').dataset.version;
 }
 let updating = false;
@@ -208,6 +212,11 @@ async function refresh() {
     if (version !== tabs.dataset.version) {
       const page = parsePage(await readPage(location.pathname+location.search));
       if (!paused()) updateList(page);
+    } else if (!preview.hidden && !paused()) {
+      const shown = conversation.querySelector('[data-version]');
+      const url = new URL(full.href);
+      if (shown && await readPage('/version'+url.search) !== shown.dataset.version &&
+          !preview.hidden && full.href === url.href && !paused()) await loadPreview(url.href, true);
     }
     byId('live').title = '';
     byId('live').textContent = 'Live';
@@ -265,7 +274,8 @@ async function loadPreview(url, live = false) {
     article.querySelector('#collapse').remove();
     article.removeAttribute('id');
     if (live) {
-      if (conversation.contains(document.activeElement) || getSelection().toString()) return;
+      if (conversation.contains(document.activeElement) || paused()) return;
+      if (conversation.firstElementChild?.isEqualNode(article)) return;
       const previous = new Map([...conversation.querySelectorAll('.turn')].map(d => [d.dataset.key,d.open]));
       for (const d of article.querySelectorAll('.turn')) {
         if (previous.has(d.dataset.key)) d.open = previous.get(d.dataset.key);
