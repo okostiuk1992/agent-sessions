@@ -358,3 +358,8 @@ main:has(.settings){max-width:950px;padding-top:0}
 #results.dense .question{-webkit-line-clamp:2}
 #results .title .latest{overflow-wrap:anywhere}
 @container(max-width:850px){#results.dense tr[data-session]{padding-block:6px}#results.dense tr[data-session] td{padding-block:1px}}
+
+.file-group{padding:14px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.file-group>summary,#overlap-help>summary{cursor:pointer;color:var(--link)}
+.comparison:not([hidden]){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:10px;margin-top:12px}
+.comparison section{background:var(--panel);border:1px solid var(--border);border-radius:8px;padding:12px}

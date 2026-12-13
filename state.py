@@ -573,7 +573,7 @@ def version():
     """A digest of what the page shows, so an open page reloads only when it changes."""
     shown = [(s["tool"], s["id"], s["prompt"], s["title"], s["updated"], len(s["messages"]),
               s["models"], s["tokens_today"], s["status"], s["detail"], s["question"],
-              s["children"], s["archived"], sorted(s["overlap"]), [c["key"] for c in s["shared"]],
+              s["children"], s["archived"], s["overlap"], [c["key"] for c in s["shared"]],
               [(w["root"], w["branch"], w["dirty"], w["unpushed"]) for w in s["work"]],
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])

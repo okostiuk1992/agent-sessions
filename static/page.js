@@ -77,6 +77,7 @@ function filter() {
   for (const d of groups()) {
     d.hidden = !!active && !d.querySelector('[data-search]:not([hidden])');
     if (active && !d.hidden) d.open = true;
+    if (d.matches('.file-group')) updateComparison(d);
   }
   if (!preview.hidden && ![...results.querySelectorAll('tr:not([hidden]) .latest')].some(a => a.href === full.href)) {
     closePreview();
@@ -106,7 +107,9 @@ if (byId('filters')) {
   const toggles = [byId('presets'), byId('explain')];
   function disclose(button, open) {
     button.setAttribute('aria-expanded', open);
-    byId(button.getAttribute('aria-controls')).hidden = !open;
+    const panel = byId(button.getAttribute('aria-controls'));
+    panel.hidden = !open;
+    if (panel.matches('details')) panel.open = open;
   }
   for (const button of toggles) {
     button.onclick = () => {
@@ -409,6 +412,7 @@ results.addEventListener('click', async event => {
   const button = event.target.closest('.command button');
   if (!button) return;
   const code = button.previousElementSibling;
+  const original = button.closest('.file-group') ? 'Copy path' : 'Copy command';
   try {
     await navigator.clipboard.writeText(code.textContent);
     button.textContent = 'Copied';
@@ -416,7 +420,7 @@ results.addEventListener('click', async event => {
     getSelection().selectAllChildren(code);
     button.textContent = 'Copy manually';
   }
-  setTimeout(() => { button.textContent = 'Copy command'; }, 2500);
+  setTimeout(() => { button.textContent = original; }, 2500);
 });
 
 for (const [id, unit] of [['nav-width','px'], ['pane-width','%']]) {
@@ -441,3 +445,34 @@ if (density) {
     localStorage.setItem('dense', results.classList.contains('dense'));
   };
 }
+
+function updateComparison(group) {
+  const panel = group.querySelector('.comparison');
+  const button = group.querySelector('.compare');
+  const rows = [...group.querySelectorAll('tr[data-session]:not([hidden])')];
+  button.hidden = rows.length < 2;
+  if (button.hidden) panel.hidden = true;
+  button.textContent = panel.hidden ? 'Compare sessions' : 'Close comparison';
+  button.setAttribute('aria-expanded', !panel.hidden);
+  panel.replaceChildren();
+  if (panel.hidden) return;
+  for (const row of rows) {
+    const card = document.createElement('section');
+    const link = row.querySelector('.latest').cloneNode(true);
+    link.className = 'transcript-link';
+    const meta = document.createElement('p');
+    meta.textContent = [row.dataset.agent, row.dataset.state, ...[...row.querySelectorAll('.work')].map(w=>w.textContent)].join(' · ');
+    card.append(link,meta);
+    const question = row.querySelector('.question,.first');
+    if (question) card.append(question.cloneNode(true));
+    panel.append(card);
+  }
+}
+results.addEventListener('click', event => {
+  const button = event.target.closest('.compare');
+  if (!button) return;
+  const panel = button.nextElementSibling;
+  panel.hidden = !panel.hidden;
+  updateComparison(button.closest('.file-group'));
+});
+document.querySelectorAll('.file-group').forEach(updateComparison);

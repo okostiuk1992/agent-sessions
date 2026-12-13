@@ -145,7 +145,7 @@ def _rows(sessions, in_project=False, group=""):
         question = (f"<div class=question title='{html.escape(s['question'], quote=True)}'>{html.escape(s['question'])}</div>"
                     if s["status"] == "waiting" and s["question"] else "")
         labels = "".join(_work_badge(w) for w in s["work"])
-        if s["overlap"]:
+        if s["overlap"] and group != "overlap":
             names = ", ".join(o["title"] for o in s["overlap"].values())
             hover = "\n".join(f"{o['title']}: {f}" for o in s["overlap"].values() for f in o["files"])
             labels += (f"<span class=overlap title='{html.escape(hover, quote=True)}'>"
@@ -198,6 +198,32 @@ def _project_section(key, name, count, table):
     """A project's collapsible heading over its table."""
     return (f"<details class=proj data-key='{key}:{html.escape(name, quote=True)}' open>"
             f"<summary><h3>{project_html(name)} <span class=count>{count}</span></h3></summary>{table}</details>")
+
+
+def overlap_groups(sessions):
+    files = {}
+    for chat in sessions:
+        for path in sorted({p for other in chat["overlap"].values() for p in other["files"]}):
+            files.setdefault(path, []).append(chat)
+    sections = []
+    for path, chats in sorted(files.items()):
+        root = next((work["root"].replace(HOME, "~") for chat in chats for work in chat["work"]
+                     if path.startswith(work["root"].replace(HOME, "~") + "/")), "")
+        relative = path[len(root)+1:] if root else path
+        rows = []
+        for chat in chats:
+            peers = {key: dict(item, files=[path]) for key, item in chat["overlap"].items() if path in item["files"]}
+            rows.append(dict(chat, overlap=peers))
+        outside = {item["title"] for chat in rows for key, item in chat["overlap"].items()
+                   if not any(key == f"{c['tool']}:{c['id']}" for c in rows)}
+        note = " · Also edited by " + html.escape(", ".join(sorted(outside))) if outside else ""
+        label = html.escape(relative)
+        sections.append(f"""<details class="file-group" open data-key="file:{html.escape(path)}">
+<summary><strong>{label}</strong> · {len(chats)} linked session{"s" if len(chats)!=1 else ""}{note}</summary>
+<div class=command><code>{html.escape(path)}</code><button class=alt>Copy path</button></div>
+<table>{TABLE_HEAD}<tbody>{_rows(rows, group="overlap")}</tbody></table>
+<button type=button class="alt compare">Compare sessions</button><div class=comparison hidden></div></details>""")
+    return "".join(sections)
 
 
 def _group(title, sessions, key, projects_of=None, heading=True):
@@ -581,9 +607,9 @@ def session_filters(group: str) -> str:
 <svg viewBox="0 0 20 20" aria-hidden=true><path d="M5 3h10v14l-5-3-5 3z"></path></svg>
 Saved filters<span id=preset-count></span></button>
 </div>
-<section id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
-<h2>What counts as a file overlap?</h2><p id=overlap-text>{OVERLAP_HELP}</p>
-<p>Select a session to see which files and sessions overlap. Only edits that agents report appear here.</p></section>
+<details id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
+<summary>What counts as a file overlap?</summary><p id=overlap-text>{OVERLAP_HELP}</p>
+<p>Select a session to see which files and sessions overlap. Only edits that agents report appear here. A shared folder alone does not count.</p></details>
 <section id=preset-panel class=filter-panel hidden aria-label="Saved filters">
 <div id=saved></div>
 <form id=save-form><label for=name>Save current filters</label><input id=name type=text placeholder="Filter name" maxlength=50 autocomplete=off required>
@@ -640,6 +666,8 @@ def index_page(group, project=""):
         groups = activity_html(sessions)
     elif group == "failed":
         groups = _pr_table(failed) if failed != [] else "<p class=muted>No open pull requests have failed checks.</p>"
+    elif group == "overlap":
+        groups = overlap_groups(sessions) or f"<p class=muted>{LISTS[group][-1]}</p>"
     elif group == "active":
         groups = (_group("Waiting for you", [s for s in sessions if s["status"] == "waiting"], "waiting")
                   + _group("Stalled", [s for s in sessions if s["status"] == "stalled"], "stalled")

@@ -108,7 +108,8 @@ class Pages(unittest.TestCase):
         page = self.tab("overlap")
         self.assertIn("id=overlap-help class=filter-panel>", page)
         self.assertIn("does not confirm a Git conflict", page)
-        self.assertIn("1 file also edited by Check the UI, Add tests", page)
+        self.assertIn("Compare sessions", page)
+        self.assertIn("Also edited by Add tests, Check the UI", page)
         self.assertIn("~/app/a&amp;b.py", page)
         self.assertEqual(page.count("<code>~/App/A&amp;B.py</code>"), 1)
 
