@@ -558,7 +558,11 @@ MAC_SHOWN_BY = {
 }
 
 
-def settings_page(qs):
+def settings_page(qs, project=""):
+    return index_page("settings", project, qs)
+
+
+def settings_html(qs):
     """Settings: where each kind of alert goes (this Mac, this browser, your phone), and each channel's own options."""
     mac, phone, startup = read_mac_settings(), read_phone_settings(), read_startup()
     listed = lambda config: config["kinds"] if isinstance(config.get("kinds"), list) else list(PHONE_KINDS)
@@ -576,8 +580,7 @@ def settings_page(qs):
         f"<td><input type=checkbox switch class=bn-kind value={k} aria-label='{label}: in this browser'></td>"
         f"<td><input type=checkbox switch name=phone_kinds value={k}{on(k in phone_kinds)} aria-label='{label}: on your phone'></td></tr>"
         for k, (label, help_) in KIND_LABELS.items())
-    body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><a href=/>Back to overview</a>{THEME}</header>
-<header class=set-head><h1>Settings</h1><p class=muted>Choose which events need your attention and where to receive alerts.</p></header>
+    return f"""<p class=muted>Choose which events need your attention and where to receive alerts.</p>
 <nav class=settings-nav aria-label="Settings sections"><a href=#alerts>Alerts</a><a href=#mac>This Mac</a>
 <a href=#startup>Startup</a><a href=#browser>Browser</a><a href=#phone>Phone</a></nav>{note}
 <form method=post action=/settings class=settings id=settings>
@@ -625,8 +628,7 @@ def settings_page(qs):
 <div class=actions><button formaction=/settings/test/phone class=alt>Save and send a test</button></div></section>
 </div>
 <div class=savebar id=savebar hidden><span>Unsaved changes</span><button type=button class=alt id=discard>Discard</button><button>Save changes</button></div>
-</form>{THEME_JS}{SETTINGS_JS}"""
-    return page("Settings", body)
+</form>{SETTINGS_JS}"""
 
 
 ICONS = {
@@ -660,7 +662,6 @@ def icon(key):
 
 def navigation(tabs, group):
     entries = {key: (label, n) for key, label, n in tabs}
-    entries["settings"] = ("Settings", None)
     links = []
     for section, keys in SECTIONS.items():
         links.append(f"<strong>{section}</strong>")
@@ -870,7 +871,7 @@ def git_filter(group):
             "".join(f"<option value='{key}'>{label}</option>" for key, label in options) + "</select>")
 
 
-def index_page(group, project=""):
+def index_page(group, project="", qs=None):
     everything = snapshot()
     all_projects = rank_projects(everything)
     _labels.update(project_labels(all_projects))
@@ -882,7 +883,7 @@ def index_page(group, project=""):
     archived = [s for s in everything if s["archived"]]
     prs = state._open_prs  # read live: the pull request thread replaces it
     prs = prs if prs is None or not project else filter_prs(prs, project)
-    if group not in ("activity", "usage", "overview", "failed", "active", "prs", "today", "worktrees", "archived", *LISTS):
+    if group not in ("activity", "usage", "overview", "failed", "active", "prs", "today", "worktrees", "archived", "settings", *LISTS):
         group = "active"
     day_chats = chats_today(everything)
     tabs = [("active", "In progress", sum(s["status"] in ("waiting", "stalled", "active") for s in sessions))]
@@ -898,7 +899,7 @@ def index_page(group, project=""):
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
     failed = None if prs is None else [(pr, chats) for pr, chats in prs if pr["checks"] == "failing"]
-    tabs += [("overview", "Overview", None), ("failed", "Failed checks", "…" if failed is None else len(failed))]
+    tabs += [("overview", "Overview", None), ("failed", "Failed checks", "…" if failed is None else len(failed)), ("settings", "Settings", None)]
     available = html.escape(json.dumps([f"{s['tool']}:{s['id']}" for s in everything]))
     nav = navigation(tabs, group)
     heading = next(label for key, label, _ in tabs if key == group)
@@ -932,13 +933,19 @@ def index_page(group, project=""):
         groups = _today_html(day_chats, project)
     elif group == "worktrees":
         groups = _worktrees_html(trees)
+    elif group == "settings":
+        groups = ""
     else:
         label, pick, projects_of, empty = LISTS[group]
         groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"
+    # An empty tab shows one centred message, and the CSS hides its filters (#results>.empty).
+    bare = group != "settings" and (not groups or (groups.startswith("<p class=muted>") and "<details" not in groups))
     # Nothing here under a project filter: say so, with a way back to every project.
-    if project and (not groups or (groups.startswith("<p class=muted>") and "<details" not in groups)) and not (group in ("prs", "failed") and prs is None):
+    if bare and project and not (group in ("prs", "failed") and prs is None):
         groups = (f"<p class=empty>No {EMPTY_FILTERED[group]} for {project_html(project, parent=False)}."
                   f" <a href=# data-reset>Show all projects</a></p>")
+    elif bare:
+        groups = "<p class=empty>" + (groups.removeprefix("<p class=muted>") or f"No {EMPTY_FILTERED[group]}.</p>")
     # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
     shown_projects = [n for i, n in enumerate(all_projects) if i < 5 or n == project]
     option = lambda name: f"<option value='{html.escape(name, quote=True)}'{' selected' if name == project else ''}>{html.escape(_labels[name])}</option>"
@@ -964,7 +971,7 @@ def index_page(group, project=""):
 <option value=favorite>Favorites first</option></select>""" if queue else ""
     tools = (session_filters(group) if queue else
              f'<div class=bar><input type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}</div>')
-    if group in ("overview", "today", "usage"):
+    if group in ("overview", "today", "usage", "settings"):
         tools = "<input type=search id=q hidden>"
     review_tools = """<div id=review-tools>
 <progress id=review-progress aria-label="Review progress"></progress><span id=review-count></span>
@@ -972,6 +979,9 @@ def index_page(group, project=""):
 <details><summary>Shortcuts</summary><p>Use J and K to select a session. Press Enter to preview it.
 Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></details>
 <button class=alt id=mark-all>Mark all reviewed</button></div>""" if group == "review" else ""
+    n = next(n for key, _, n in tabs if key == group)
+    tally = (f"<span class=tally> ({n}{' safe to remove' if group == 'worktrees' else ''})</span>"
+             if group in ("prs", "worktrees", "today") and isinstance(n, int) else "")
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
@@ -979,19 +989,19 @@ Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></detail
 <div id=nav-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Sidebar width"
  aria-controls=links aria-valuemin=190 aria-valuemax=320 aria-valuenow=222></div>
 <section id=workspace data-group="{group}"><div id=health>{health}</div>
-<div class=page-heading><h1>{"All sessions" if group == "all" else heading}{'<span id=matches-count role=status></span>' if queue else ''}</h1>
+<div class=page-heading><h1>{"All sessions" if group == "all" else heading}{'<span id=matches-count role=status></span>' if queue else tally}</h1>
 {'<button class=alt id=toggle-filters aria-controls=filters hidden>Search and filters</button>' if review_tools else ""}
 {sort}{COLLAPSE[0]}
 {('<button class=alt id=density aria-pressed=false>Compact rows</button>' if group in (*LISTS, "active", "archived", "overview") else "")}
 </div>
 {tools}{review_tools}
-<div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
+<div class=split><div class=list>{settings_html(qs or {}) if group == "settings" else ""}<div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <div id=pane-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Preview width"
  aria-controls=preview aria-valuemin=36 aria-valuemax=60 aria-valuenow=46></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
 <button id=previous class=alt>Previous</button><button id=next class=alt>Next</button><button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
 {SEARCH}{THEME_JS}<script>{JS}</script>{COLLAPSE[1]}"""
-    return page("Agent sessions", body)
+    return page("Settings" if group == "settings" else "Agent sessions", body)
 
 
 LIST_ITEM = re.compile(r"(\s*)([-*+]|\d+[.)])\s+(.*)")
@@ -1185,11 +1195,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         url = urlparse(self.path)
         qs = {k: v[0] for k, v in parse_qs(url.query).items()}
-        if url.path == "/":
+        if url.path in ("/", "/settings"):
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
-            return self._send(200, index_page(qs.get("g", "overview"), unquote(cookies.get("project", ""))))
-        if url.path == "/settings":
-            return self._send(200, settings_page(qs))
+            project = unquote(cookies.get("project", ""))
+            return self._send(200, settings_page(qs, project) if url.path == "/settings" else index_page(qs.get("g", "overview"), project))
         if url.path == "/summary":  # for the menu bar icon
             return self._send(200, json.dumps(summarize_status()), "application/json", [("Cache-Control", "no-store")])
         if url.path == "/notices":  # for browser notifications and the menu bar app: what came after the id it saw last

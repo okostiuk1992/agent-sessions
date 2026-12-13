@@ -93,6 +93,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(card.count("Mark reviewed"), 1)
         self.assertIn("src/new&amp;file.py", web.session_context(item))
         self.assertNotIn("id=review-tools", self.tab("all"))
+        self.assertIn("<div id=results><p class=empty>No archived chats.</p></div>", self.tab("archived"))
 
     def test_every_tab_renders(self):
         expect = {"active": ["busy one", "asks one", "reviewer"], "all": ["busy one", "ready one", "unpushed one"],
@@ -263,6 +264,8 @@ class Pages(unittest.TestCase):
         self.assertIn("value='agent-x1'", page)
         self.assertIn("class=bn-kind value=wait", page)
         self.assertIn("Saved.", page)
+        self.assertIn("href='/settings' aria-current=page", page)  # inside the shared shell, with the sidebar
+        self.assertLess(page.index("id=settings"), page.index("id=results"))  # outside what a live update replaces
         self.assertNotIn("tk", page.split("Access token")[1][:200])  # the token is never shown
         self.assertIn("server must be", alerts.save_phone_settings({**form, "server": ["http://example.com"]}))
         self.assertIn("topic is", alerts.save_phone_settings({**form, "topic": ["bad topic"]}))
