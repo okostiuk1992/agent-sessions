@@ -246,6 +246,9 @@ def by_project(s):
 
 # Tabs that list the chats one test picks: label, the test, project headings (or a flat list), text when empty.
 LISTS = {
+    "stalled": ("Stalled", lambda s: s["status"] == "stalled", by_project, "No stalled sessions."),
+    "working": ("Working", lambda s: s["status"] == "active", by_project, "No agents are working."),
+    "overlap": ("File overlaps", lambda s: s["overlap"], by_project, "No sessions edited the same unpushed files."),
     "all": ("All", lambda s: True, None, "No chats in the last 24 hours."),
     "waiting": ("Waiting", lambda s: s["status"] == "waiting", by_project, "No chat is waiting for you."),
     "review": ("Ready for review", lambda s: s["status"] == "review", by_project,
@@ -255,7 +258,7 @@ LISTS = {
 }
 
 
-EMPTY_FILTERED = {"today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+EMPTY_FILTERED = {"stalled": "stalled sessions", "working": "working sessions", "overlap": "file overlaps", "failed": "failed checks", "today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
                   "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
 
 
@@ -350,7 +353,7 @@ def settings_page(qs):
         f"<td><input type=checkbox switch class=bn-kind value={k} aria-label='{label}: in this browser'></td>"
         f"<td><input type=checkbox switch name=phone_kinds value={k}{on(k in phone_kinds)} aria-label='{label}: on your phone'></td></tr>"
         for k, (label, help_) in KIND_LABELS.items())
-    body = f"""<p><a href=/>← All sessions</a></p>
+    body = f"""<p><a href=/>← Overview</a></p>
 <header class=set-head><h1>Settings</h1><p class=muted>Where alerts about your chats go. Mac and phone settings are kept on this Mac; browser settings in this browser.</p></header>{note}
 <form method=post action=/settings class=settings id=settings>
 <section class=card>
@@ -402,6 +405,9 @@ def settings_page(qs):
 
 
 ICONS = {
+    "overview": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+    "stalled": "M4 4h16v16H4zM10 9v6M14 9v6",
+    "overlap": "M3 3h12v12H3zM15 9h6v12H9v-6",
     "active": "M2 12h5l3-9 4 18 3-9h5",
     "all": "M3 4h18v13H9l-6 4z M7 9h10M7 13h6",
     "waiting": "M12 7v5l4 2 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0",
@@ -414,8 +420,8 @@ ICONS = {
     "settings": "M3 6h4m4 0h10M3 18h10m4 0h4M7 4h4v4H7zM13 16h4v4h-4z",
     "menu": "M3 4h18v16H3zM9 4v16",
 }
-SECTIONS = {"Workspace": ("active", "all", "archived"), "Needs attention": ("waiting", "review"),
-            "Development": ("work", "prs", "worktrees"), "Insights": ("today",), "System": ("settings",)}
+SECTIONS = {"Workspace": ("overview", "active", "all", "archived"), "Needs attention": ("waiting", "review", "stalled"),
+            "Development": ("work", "overlap", "prs", "worktrees"), "Insights": ("today",), "System": ("settings",)}
 
 
 def icon(key):
@@ -444,6 +450,26 @@ THEME = """<select id=theme aria-label="Color theme"><option value=system>System
 <option value=light>Light</option><option value=dark>Dark</option></select>"""
 
 
+def overview_html(sessions, tabs, day_chats, project):
+    counts = {key: n for key, _, n in tabs}
+    attention = [("waiting", "Waiting for your answer"), ("review", "Ready for review"),
+                 ("stalled", "Stalled sessions"), ("overlap", "Sessions editing the same files"),
+                 ("work", "Sessions with local changes"), ("failed", "Pull requests with failed checks")]
+    items = "".join(f"<a href='/?g={key}'><b>{counts[key]}</b>{label}<span>View →</span></a>"
+                    for key, label in attention if counts[key])
+    if not items:
+        items = "<p class=muted>No sessions need your attention.</p>"
+    _, totals = summarize_today(day_chats, project)
+    today = [("Sessions", totals["chats"]), ("Commits", totals["commits"]), ("PRs opened", totals["opened"]),
+             ("PRs merged", totals["merged"]), ("Tokens", _count(totals["tokens"]))]
+    usage = "".join(f"<a href='/?g=today'>{label}<b>{value}</b></a>" for label, value in today)
+    working = sorted((s for s in sessions if s["status"] == "active"), key=lambda s: -s["ts"])
+    recent = _group("Working", working[:5], "working", heading=False) or "<p class=muted>No agents are working right now.</p>"
+    return f"""<div class=overview><section><h2>Needs attention</h2><div class=attention>{items}</div></section>
+<section><h2>Today</h2><div class=totals>{usage}</div></section></div>
+<div class=section-title><h2>Working now</h2><a href='/?g=working'>View all ({len(working)})</a></div>{recent}"""
+
+
 def index_page(group, project=""):
     everything = snapshot()
     all_projects = rank_projects(everything)
@@ -456,7 +482,7 @@ def index_page(group, project=""):
     archived = [s for s in everything if s["archived"]]
     prs = state._open_prs  # read live: the pull request thread replaces it
     prs = prs if prs is None or not project else filter_prs(prs, project)
-    if group not in ("active", "prs", "today", "worktrees", "archived", *LISTS):
+    if group not in ("overview", "failed", "active", "prs", "today", "worktrees", "archived", *LISTS):
         group = "active"
     day_chats = chats_today(everything)
     tabs = [("active", "Active", sum(s["status"] in ("waiting", "stalled", "active") for s in sessions))]
@@ -468,9 +494,15 @@ def index_page(group, project=""):
         tabs.append(("worktrees", "Worktrees", sum(t["status"] == "safe" for _, t in trees)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
+    failed = None if prs is None else [(pr, chats) for pr, chats in prs if pr["checks"] == "failing"]
+    tabs += [("overview", "Overview", None), ("failed", "Failed checks", "…" if failed is None else len(failed))]
     nav = navigation(tabs, group)
     heading = next(label for key, label, _ in tabs if key == group)
-    if group == "active":
+    if group == "overview":
+        groups = overview_html(sessions, tabs, day_chats, project)
+    elif group == "failed":
+        groups = _pr_table(failed) if failed != [] else "<p class=muted>No open pull requests have failed checks.</p>"
+    elif group == "active":
         groups = (_group("Waiting for you", [s for s in sessions if s["status"] == "waiting"], "waiting")
                   + _group("Stalled", [s for s in sessions if s["status"] == "stalled"], "stalled")
                   + _group("Active", [s for s in sessions if s["status"] == "active"], "active", projects_of=by_project, heading=False)
@@ -487,7 +519,7 @@ def index_page(group, project=""):
         label, pick, projects_of, empty = LISTS[group]
         groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"
     # Nothing here under a project filter: say so, with a way back to every project.
-    if project and (not groups or groups.startswith("<p class=muted>")) and not (group == "prs" and prs is None):
+    if project and (not groups or groups.startswith("<p class=muted>")) and not (group in ("prs", "failed") and prs is None):
         groups = (f"<p class=empty>No {EMPTY_FILTERED[group]} for {project_html(project, parent=False)}."
                   f" <a href=# data-reset>Show all projects</a></p>")
     # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
@@ -511,7 +543,7 @@ def index_page(group, project=""):
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
-<div class=bar><input {"hidden" if group in ("today", "worktrees") else ""} type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
+<div class=bar><input {"hidden" if group in ("overview", "today", "worktrees") else ""} type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
 <div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></section></div>
 <script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
@@ -639,7 +671,7 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         actions = "<p class=muted>A sub-agent of that chat: its task, then what it did.</p>"
     else:
         title = s["title"] or "(no prompt)"
-        top = "<p><a href=/>← All sessions</a></p>"
+        top = "<p><a href='/?g=all'>← All sessions</a></p>"
         actions = f"<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>"
     body = f"""{top}<h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
@@ -667,7 +699,7 @@ class Handler(BaseHTTPRequestHandler):
         qs = {k: v[0] for k, v in parse_qs(url.query).items()}
         if url.path == "/":
             cookies = dict(part.strip().split("=", 1) for part in self.headers.get("Cookie", "").split(";") if "=" in part)
-            return self._send(200, index_page(qs.get("g", "active"), unquote(cookies.get("project", ""))))
+            return self._send(200, index_page(qs.get("g", "overview"), unquote(cookies.get("project", ""))))
         if url.path == "/settings":
             return self._send(200, settings_page(qs))
         if url.path == "/summary":  # for the menu bar icon

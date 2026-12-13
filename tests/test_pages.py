@@ -80,6 +80,17 @@ class Pages(unittest.TestCase):
             for word in words:
                 self.assertIn(word, page, f"{group} tab lacks {word!r}")
 
+    def test_overview_links_to_the_matching_queues(self):
+        page = self.tab("overview")
+        self.assertIn("Waiting for your answer", page)
+        self.assertIn("href='/?g=failed'", page)
+        self.assertIn("busy one", page)
+        self.assertNotIn("hidden one", page)
+        self.assertIn("checks failing", self.tab("failed"))
+        self.assertIn("No stalled sessions", self.tab("stalled"))
+        self.assertIn("No sessions edited", self.tab("overlap"))
+        self.assertNotIn("asks one", self.tab("working"))
+
     def test_tokens_today_per_chat_and_harness(self):
         page = self.tab("all")
         self.assertIn("2.5M tokens today", page)
