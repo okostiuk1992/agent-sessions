@@ -146,6 +146,10 @@ def _rows(sessions, in_project=False, group=""):
             names = ", ".join(c["prompt"][:40] for c in s["shared"])
             labels += (f"<span class=shared title='Agents in one folder can overwrite each other&#39;s changes. Give one its own git worktree.'>"
                        f"Same folder as: {html.escape(names)}</span>")
+        if group == "work":
+            labels += "".join(f"<div class=files>{html.escape(label)} · <code>{html.escape(path)}</code></div>"
+                              for w in s["work"] for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed"))
+                              for path in w[key][:3])
         labels = f"<div class=labels>{labels}</div>" if labels else ""
         labels += _agents_html(s)
         rows.append(
@@ -231,7 +235,9 @@ def _pr_table(prs):
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
         state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
         state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
-        row = (f"<tr data-search='{search}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
+        facets = " ".join(key for key, match in (("draft", pr["draft"]), ("failing", pr["checks"] == "failing"),
+                          ("changes", pr["review"] == "CHANGES_REQUESTED"), ("approved", pr["review"] == "APPROVED")) if match)
+        row = (f"<tr data-search='{search}' data-facets='{facets}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
                f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
                f"<td>{links}</td><td class='muted times'>{chat_time}"
                f"<div><span>PR</span> {_local_time(pr['updated'], '%m-%d %H:%M')}</div></td></tr>")
@@ -281,11 +287,13 @@ def _worktrees_html(trees):
             else:
                 state_html, command = f"<span class=work>{', '.join(t['reasons'])}</span>", ""
             idle = f"last commit {datetime.fromtimestamp(t['at']):%b %-d, %H:%M}" if t["at"] else ""
-            rows.append(f"<div class=tree><div><b>{html.escape(t['branch'])}</b> <span class=muted>{html.escape(t['path'].replace(HOME, '~'))}</span></div>"
-                        f"<div class=muted>{state_html} {idle}</div>{f'<code>{html.escape(command)}</code>' if command else ''}</div>")
+            copy = f"<div class=command><code>{html.escape(command)}</code><button class=alt>Copy command</button></div>" if command else ""
+            search = html.escape(f"{t['branch']} {t['path']} {name}".lower(), quote=True)
+            rows.append(f"<div class=tree data-search='{search}' data-facets='{t['status']}'><div><b>{html.escape(t['branch'])}</b> <span class=muted>{html.escape(t['path'].replace(HOME, '~'))}</span></div>"
+                        f"<div class=muted>{state_html} {idle}</div>{copy}</div>")
         sections.append(_project_section("worktrees", name, len(items), "<div class=day>" + "".join(rows) + "</div>"))
-    return ("<p class=muted>Safe to remove: no chat working in it, nothing uncommitted, nothing unpushed. "
-            "The page only shows the command; its branch stays.</p>" + "".join(sections))
+    return ("<p class=muted>No active chat uses a worktree marked safe. It has no uncommitted or unpushed changes. "
+            "Copy a command to inspect it. This page never runs it. Prune can remove other stale entries in the repository.</p>" + "".join(sections))
 
 
 def _today_html(chats, project):
@@ -488,6 +496,18 @@ FILTERS = """<div id=filters>
 </div>"""
 
 
+def git_filter(group):
+    if group == "prs":
+        options = [("", "All pull requests"), ("failing", "Checks failing"), ("changes", "Changes requested"),
+                   ("approved", "Approved"), ("draft", "Drafts")]
+    elif group == "worktrees":
+        options = [("", "All worktrees"), ("safe", "Safe to remove"), ("kept", "Keep"), ("gone", "Missing folder")]
+    else:
+        return ""
+    return ("<select id=git-filter aria-label='Filter by Git status'>" +
+            "".join(f"<option value='{key}'>{label}</option>" for key, label in options) + "</select>")
+
+
 def index_page(group, project=""):
     everything = snapshot()
     all_projects = rank_projects(everything)
@@ -508,7 +528,7 @@ def index_page(group, project=""):
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
     tabs.append(("today", "Today", len(day_chats)))
     trees = list_worktrees(all_projects if not project else [project], sessions)
-    if trees or group == "worktrees":
+    if all_projects or group == "worktrees":
         tabs.append(("worktrees", "Worktrees", sum(t["status"] == "safe" for _, t in trees)))
     if archived or group == "archived":
         tabs.append(("archived", "Archived", len(archived)))
@@ -537,7 +557,7 @@ def index_page(group, project=""):
         label, pick, projects_of, empty = LISTS[group]
         groups = _group(label, [s for s in sessions if pick(s)], group, projects_of, heading=False) or f"<p class=muted>{empty}</p>"
     # Nothing here under a project filter: say so, with a way back to every project.
-    if project and (not groups or groups.startswith("<p class=muted>")) and not (group in ("prs", "failed") and prs is None):
+    if project and (not groups or (groups.startswith("<p class=muted>") and "<details" not in groups)) and not (group in ("prs", "failed") and prs is None):
         groups = (f"<p class=empty>No {EMPTY_FILTERED[group]} for {project_html(project, parent=False)}."
                   f" <a href=# data-reset>Show all projects</a></p>")
     # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
@@ -556,12 +576,14 @@ def index_page(group, project=""):
     # A source the page cannot read: say so, rather than silently showing less.
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
                      f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
+    placeholder = {"prs": "Search repositories, branches or titles", "failed": "Search pull requests",
+                   "worktrees": "Search branches and paths"}.get(group, "Search prompts, projects, models")
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
-<div class=bar><input {"hidden" if group in ("overview", "today", "worktrees") else ""} type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
+<div class=bar><input {"hidden" if group in ("overview", "today") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>
 {FILTERS if group in (*LISTS, "active", "archived") else ""}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>

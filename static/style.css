@@ -202,3 +202,18 @@ dialog::backdrop{background:#0d0e1777}
 #matches a{display:flex;padding:10px 6px;gap:10px;border-radius:6px;text-decoration:none}
 #matches a:hover,#matches a:focus-visible{background:var(--tint)}
 #matches small{min-width:60px;color:var(--muted)}
+
+#results .files{white-space:normal;overflow-wrap:anywhere;color:var(--secondary);margin-top:5px}
+#results .tree{padding:14px 0}
+.command{display:flex;align-items:center;gap:10px;justify-content:space-between;margin-top:8px;flex-wrap:wrap}
+.command code{overflow-wrap:anywhere;white-space:pre-wrap;max-width:100%}
+.command button{flex:none}
+.prs .title,.prs .title div{white-space:normal;overflow-wrap:anywhere}
+.prs .tag{margin-block:3px}
+.prs .title>a:hover{color:var(--link)}
+@container(max-width:720px){
+ #results .prs thead{display:none}
+ #results .prs :is(tbody,tr:not([hidden]),td){display:block;width:auto}
+ #results .prs td{border:0;padding:5px 0}
+ #results .prs tr{padding:8px 0;border-bottom:1px solid var(--border)}
+}

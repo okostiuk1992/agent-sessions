@@ -126,6 +126,10 @@ class Pages(unittest.TestCase):
         state.worktrees = lambda main: trees if main == "/nowhere/app" else []
         self.addCleanup(setattr, state, "worktrees", old)
         page = self.tab("worktrees")
+        filtered = self.tab("worktrees", "/nowhere/app")
+        self.assertIn("Copy command", filtered)
+        self.assertIn("data-facets='safe'", filtered)
+        self.assertIn("data-facets='failing changes'", self.tab("prs"))
         self.assertIn("Worktrees <span class=muted>1</span>", page)
         self.assertIn("git -C /nowhere/app worktree remove /nowhere/app-wt/a", page)
         self.assertIn("2 uncommitted, 1 not pushed", page)

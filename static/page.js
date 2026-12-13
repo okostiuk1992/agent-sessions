@@ -43,7 +43,7 @@ results.addEventListener('toggle', e => {
   saved[e.target.dataset.key] = e.target.open;
   sessionStorage.setItem(key, JSON.stringify(saved));
 }, true);
-const fields = [q, ...document.querySelectorAll('#filters select,#overlap')];
+const fields = [q, ...document.querySelectorAll('#filters select,#overlap,#git-filter')];
 const activeFilters = () => fields.some(f => f.type === 'checkbox' ? f.checked : f.value);
 function options(id, values, names = {}) {
   const select = byId(id), current = select.value;
@@ -67,6 +67,8 @@ function filter() {
   for (const row of rows) {
     const data = row.dataset;
     row.hidden = !data.search.includes(term);
+    const facet = byId('git-filter')?.value;
+    if (facet && !data.facets.split(' ').includes(facet)) row.hidden = true;
     if (!data.session || !byId('filters')) continue;
     row.hidden ||= !!((byId('agent').value && data.agent !== byId('agent').value) ||
       (byId('model').value && !JSON.parse(data.models).includes(byId('model').value)) ||
@@ -343,4 +345,18 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
   const i = links.indexOf(e.target);
   links[i < 0 ? 0 : (i+links.length+(e.key === 'ArrowDown' ? 1 : -1))%links.length].focus();
+});
+
+results.addEventListener('click', async event => {
+  const button = event.target.closest('.command button');
+  if (!button) return;
+  const code = button.previousElementSibling;
+  try {
+    await navigator.clipboard.writeText(code.textContent);
+    button.textContent = 'Copied';
+  } catch {
+    getSelection().selectAllChildren(code);
+    button.textContent = 'Copy manually';
+  }
+  setTimeout(() => { button.textContent = 'Copy command'; }, 2500);
 });
