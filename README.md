@@ -115,7 +115,7 @@ The apps match Git worktrees by their common directory. A task link requires a m
 For file overlaps, MemConstruct matches file names to project domains.
 A preview can show up to three active memory excerpts. Check the changes before you assume a conflict.
 
-Open a session in **Ready for review**. Use **Finish session** to review changes, proposed memories, linked tasks and sharing options.
+Open a session in **Ready for review**. Use **Finish session** to review proposed memories and sharing options.
 **Mark session reviewed** only clears the local review notice. Each memory decision and export needs a separate action.
 
 The apps use a private local socket. Agent Sessions sends repository hashes, session identifiers, statuses, token totals and up to 30 relative overlap paths per chat.

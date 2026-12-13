@@ -39,32 +39,18 @@
     item.title = "Counts include distinct memories from linked tasks. Verified memories are currently active. Pending memories need review.";
     return item;
   }
-  function finish(project, key, tasks, changes, slotStamp) {
+  function finish(project, key, tasks, slotStamp) {
     const guide = element("div", "", "finish-session");
-    guide.append(element("h3", "Finish session · optional checklist"));
+    guide.append(element("h3", "Finish session"));
     const steps = element("ol", "");
     const step = (label, ...controls) => {
       const row = element("li", "");
       row.append(element("span", label), ...controls);
       steps.append(row);
     };
-    for (const text of ['Conversation reviewed', ...(changes ? ['Git changes checked'] : [])]) {
-      const row = element('li', '');
-      const label = element('label', '');
-      const check = document.createElement('input');
-      check.type = 'checkbox';
-      const saved = 'check:' + key + ':' + slotStamp + ':' + text;
-      check.checked = stored(sessionStorage, saved, false);
-      check.onchange = () => sessionStorage.setItem(saved, JSON.stringify(check.checked));
-      label.append(check, ' ' + text);
-      row.append(label);
-      steps.append(row);
-    }
-
     const candidates = tasks.flatMap(task => project.review[task] || []);
     if (candidates.length) step("Verify proposed memories.", ...candidates.map(item => action("Review #" + item.id, item.link)));
     else step(tasks.length ? "No linked memories need verification." : "No recorded task matches this session.");
-    if (tasks.length) step("Review linked tasks.", ...tasks.map(task => action(task, project.links[task])));
     step("Choose verified memories to share, if needed.", action("Team sharing", project.sharing));
     const form = element("form", "");
     form.method = "post";
@@ -103,9 +89,10 @@
     }
     if (stats) header.push(summary(stats));
     return [...header, action("Project overview", project.overview),
+      ...tasks.map(task => action("Task " + task, project.links[task])),
       ...(slot.hasAttribute("data-review") && project.sessions[key].status === "review"
-        ? [finish(project, key, tasks, Number(slot.dataset.changes), slot.dataset.stamp)]
-        : tasks.map(task => action("Task " + task, project.links[task]))),
+        ? [finish(project, key, tasks, slot.dataset.stamp)]
+        : []),
       ...(suggestions.length ? [element("strong", "Verified memories for overlapping files", "memory-line"), ...suggestions] : [])];
   }
   function scoped() {
