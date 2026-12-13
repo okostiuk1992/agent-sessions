@@ -12,7 +12,7 @@ A local page (port 7340) for Claude Code, Codex and Antigravity chats from the l
 | `state.py` | What each chat is doing, the snapshot, which notices go out, watcher loops |
 | `alerts.py` | Where a notice goes (Mac, phone, pages, the menu bar app), Mac and phone settings |
 | `startup.py` | Start at login and the menu bar icon (LaunchAgents, building Agent Sessions.app) |
-| memc.py | Optional local connection to MemConstruct. It reads Git repository identities. |
+| `memc.py` | Optional local connection to MemConstruct. It reads Git repository identities. |
 | `web.py` | Pages, Markdown, the HTTP handler; CSS and JavaScript in `static/` |
 
 Dependencies run one way: `common` ← `harness`, `repos`, `github`, `alerts`, `startup` ← `state` ← `web` ← `sessions`. `tests/test_architecture.py` enforces it; a new module needs a layer there. Layers:
@@ -48,6 +48,23 @@ Read `state._open_prs` through the module: the PR thread replaces it.
 - Prefer one state value (a string such as `"waiting"`, `"review"`) over several boolean flags.
 - Prefer small, explicit functions. Accept local duplication when it keeps the code clear; add an abstraction only for a second real caller.
 - Do not change the JSON file formats (`archived.json`, `reviewed.json`, `mac.json`, `phone.json`) or page URLs unless the change asks for it.
+
+## External review
+
+Use commit IDs and read-only Git access. Keep full patches out of the prompt and standard input.
+The external model processes the code it reads. Check transfer permissions before you start.
+
+- Resolve the agreed base and tip to commit IDs for each project. Check ancestry, the commit list and the changed files.
+- For a joint review, provide both ranges and ask the reviewer to check the contract between the projects.
+- Check staged, unstaged and untracked changes locally. Exclude them from a review of specific commits.
+- For a full review, expose in-scope local edits through an authorized read-only snapshot. Report missing coverage.
+- Restrict reads to the agreed changes and necessary source lines at the pinned revisions. Exclude secrets, transcripts and local settings.
+- Run Claude from an empty directory with `--restricted --tools "" --permission-mode dontAsk --strict-mcp-config`.
+- Use `--mcp-config` for one read-only Git adapter. Allow only its change and source readers with `--allowedTools`.
+- Disable shell access, writes, hooks, unrelated integrations, delegation and session persistence.
+- Check that the reader accepts approved paths and refuses unrelated paths. If access fails, report the gap.
+- Require confirmation that the reviewer read every change in each range. Report incomplete coverage and unresolved findings.
+- Check each finding against the source. Report severity, project, file and line, impact and the smallest safe fix.
 
 ## Where the data comes from
 
