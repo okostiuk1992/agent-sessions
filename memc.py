@@ -34,6 +34,8 @@ def endpoints():
 
 
 def exchange(path, **request):
+    if "sessions" in request:
+        request["project_version"] = 3
     data = json.dumps(dict(request, version=PROTOCOL)).encode()
     if len(data) > LIMIT:
         raise ValueError("Too many sessions.")

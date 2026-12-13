@@ -240,7 +240,9 @@ class ConnectionTests(unittest.TestCase):
             stream.readline.return_value = b'{"version":1,"projects":{}}\n'
             with self.assertRaises(ValueError):
                 memc.exchange("socket",sessions=[])
-            self.assertEqual(json.loads(sock.sendall.call_args.args[0])["version"],2)
+            request = json.loads(sock.sendall.call_args.args[0])
+            self.assertEqual(request["version"], 2)
+            self.assertEqual(request["project_version"], 3)
 
     def test_claude_child_uses_its_own_first_folder(self):
         import json
