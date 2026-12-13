@@ -37,6 +37,14 @@ def _git(cwd, *args, expected=False):
     return None
 
 
+def repository_root(cwd):
+    """Resolve the owning worktree without reading its changes or commit history."""
+    if not cwd or not os.path.isdir(cwd):
+        return None
+    root = _git(cwd, "rev-parse", "--show-toplevel", expected=True)
+    return root.rstrip("\n") if root else None
+
+
 def repo_state(cwd):
     """For the git repository holding cwd: its root, the files with uncommitted
     changes, and the files changed by commits that are not pushed."""
@@ -44,9 +52,8 @@ def repo_state(cwd):
     if hit and time.time() - hit[0] < GIT_TTL:
         return hit[1]
     state = None
-    root = _git(cwd, "rev-parse", "--show-toplevel", expected=True) if os.path.isdir(cwd) else None
+    root = repository_root(cwd)
     if root:
-        root = root.strip()
         status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all") or ""
         dirty = {entry[3:] for entry in status.split("\0") if len(entry) > 3}
         # Unpushed: commits on this branch missing from its upstream, or from every remote branch when it has none.

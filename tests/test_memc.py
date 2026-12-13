@@ -40,7 +40,7 @@ class ConnectionTests(unittest.TestCase):
 
     def test_relative_overlaps(self):
         session = dict(cwd="/app", overlap={"a": {"files": ["/app/b.py", "/another/secret", "/app/../x"]}})
-        with patch.object(memc, "repo_state", return_value={"root": "/app"}):
+        with patch.object(memc, "repository_root", return_value="/app"):
             self.assertEqual(memc.overlaps(session), ["b.py"])
 
     def test_finish_only_for_ready_sessions(self):
@@ -57,7 +57,7 @@ class ConnectionTests(unittest.TestCase):
             (root/"app").mkdir()
             (root/"alias").symlink_to(root/"app")
             session = dict(cwd=str(root/"app"), overlap={"peer": {"files":[str(root/"alias"/"billing.py")]}})
-            with patch.object(memc, "repo_state", return_value={"root": str(root/"app")}):
+            with patch.object(memc, "repository_root", return_value=str(root/"app")):
                 self.assertEqual(memc.overlaps(session), ["billing.py"])
 
     def test_unrelated_response_is_ignored(self):
@@ -139,3 +139,19 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(chat["cwd"],"/second")
         with patch.object(memc,"repository_digest",side_effect=lambda folder: folder):
             self.assertEqual(memc.metadata([chat])[0]["project"],"/first")
+
+    def test_overlap_ownership_needs_no_repository_scan(self):
+        from pathlib import Path
+        import repos
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root/"src").mkdir()
+            (root/"nested").mkdir()
+            for repo in [root, root/"nested"]:
+                subprocess.run(["git","init","-q",str(repo)],check=True)
+            files = [str(root/"src"/name) for name in ("a","b")] + [str(root/"nested"/"x")]
+            chat=dict(tool="codex", id="a", cwd=str(root),status="active",overlap={"peer":{"files":files}})
+            with patch.object(repos, "_git", wraps=repos._git) as calls:
+                rows = memc.metadata([chat,dict(chat,id="b")])
+            self.assertEqual(rows[0]["files"],["src/a","src/b"])
+            self.assertEqual([call.args[1] for call in calls.call_args_list],["rev-parse"]*4)

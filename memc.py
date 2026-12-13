@@ -6,7 +6,7 @@ import socket
 import stat
 import time
 
-from repos import main_repo, repo_state, repository_digest
+from repos import main_repo, repository_root, repository_digest
 
 LIMIT = 2_000_000
 _feed = (0, None, {})
@@ -52,27 +52,35 @@ def memory_folder(session):
     return session.get("launch_cwd") or session["cwd"]
 
 
-def overlaps(session):
+def overlaps(session, roots=None):
     if not session.get("overlap"):
         return []
-    repo = repo_state(memory_folder(session))
-    if not repo:
+    if roots is None:
+        roots = {}
+
+    def owner(folder):
+        if folder not in roots:
+            roots[folder] = repository_root(folder)
+        return roots[folder]
+
+    root = owner(memory_folder(session))
+    if not root:
         return []
     paths = set()
     for item in session["overlap"].values():
         for name in item["files"]:
             folder, filename = os.path.split(os.path.expanduser(name))
             full = os.path.join(os.path.realpath(folder), filename)
-            if filename in ("", ".", "..") or not full.startswith(repo["root"] + os.sep):
+            if filename in ("", ".", "..") or not full.startswith(root + os.sep):
                 continue
-            owner = repo_state(os.path.dirname(full))
-            relative = os.path.relpath(full, repo["root"])
-            if owner and owner["root"] == repo["root"] and len(relative) <= 512:
+            relative = os.path.relpath(full, root)
+            if len(relative) <= 512 and owner(os.path.dirname(full)) == root:
                 paths.add(relative)
     return sorted(paths)[:30]
 
 
 def metadata(sessions):
+    roots = {}
     digests = {}
     rows = []
     for session in sessions:
@@ -83,7 +91,7 @@ def metadata(sessions):
         if digests[cwd]:
             parent = {"project": digests[cwd], "key": session["tool"] + ":" + session["id"],
                          "tokens": session.get("tokens_today", [0])[0],
-                         "files": overlaps(session), "status": "archived" if session.get("archived") else session["status"]}
+                         "files": overlaps(session, roots), "status": "archived" if session.get("archived") else session["status"]}
             rows.append(parent)
         for agent in session.get("agents", []):
             child = agent["session"]
