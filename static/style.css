@@ -330,7 +330,7 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 #conversation .actions{position:sticky;top:var(--preview-offset,60px);background:var(--panel);padding-block:6px}
 #conversation .turn[hidden],.turn-search[hidden]{display:none}
 
-.queue-tools,#chips,#pins{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.queue-tools,#chips{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
 .queue-tools{margin:0 0 14px;color:var(--muted);font-size:13px}
 .queue-tools button,.queue-tools select{font-size:13px;padding:5px 8px;max-width:100%;overflow-wrap:anywhere}
 .card-actions .favorite{padding:4px 8px;font-size:19px;border:none}
@@ -377,7 +377,7 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 #extra-filters{position:absolute;top:calc(100% + 6px);right:0;display:grid;gap:6px;padding:12px;width:210px;z-index:8;background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 32px #0002}
 #extra-filters .overlap-filter{justify-content:space-between}
 #save-layout{margin-top:10px}
-#preset-count:empty,#chips:empty,#pins:empty,.queue-tools:not(:has(button:not([hidden]))){display:none}
+#preset-count:empty,#chips:empty,.queue-tools:not(:has(button:not([hidden]))){display:none}
 .session-list{display:grid;gap:10px;grid-template-columns:minmax(0,1fr)}
 .session-card{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:18px;align-items:center;padding:15px 18px;background:var(--panel);border:1px solid var(--border);border-radius:12px;font-size:14px;overflow-wrap:anywhere}
 .session-card.selected{border-color:var(--link);box-shadow:0 0 0 1px var(--link)}

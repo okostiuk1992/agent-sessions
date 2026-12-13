@@ -841,8 +841,7 @@ Saved views<span id=preset-count></span></button>
 </div>
 <div class=queue-tools><span id=chips></span>
 <button id=new-view class=alt disabled>＋ Save view</button>
-<button id=reset-filters class=alt hidden>Reset</button>
-<span id=pins></span></div>
+<button id=reset-filters class=alt hidden>Reset</button></div>
 <details id=overlap-help class=filter-panel{"" if group == "overlap" else " hidden"}>
 <summary>What counts as a file overlap?</summary><p id=overlap-text>{OVERLAP_HELP}</p>
 <p>{"Each file lists its sessions. Select Compare sessions to see them together." if group == "overlap" else "Select a session to see which files and sessions overlap."} Only edits that agents report appear here. A shared folder alone does not count.</p></details>

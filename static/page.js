@@ -40,7 +40,6 @@ results.addEventListener('toggle', e => {
 }, true);
 const savedSet = key => new Set([].concat(stored(localStorage,key,null)||[]).filter(v=>typeof v==='string'));
 let favorites = savedSet('favorites');
-const pins = savedSet('pinned-projects');
 function eligible(row) {
   return group !== 'favorites' || favorites.has(row.dataset.session);
 }
@@ -771,11 +770,10 @@ function flip(set, key, value) {
   if (key === 'favorites' && group === 'favorites') { updateFilters(); filter(); }
   else organizeRows();
 }
-function shortcut(container, text, click, title='') {
+function shortcut(container, text, click) {
   const button=document.createElement('button');
   button.className='alt';
   button.textContent=text;
-  button.title=title;
   button.onclick=click;
   container.append(button);
 }
@@ -819,20 +817,6 @@ function organizeRows() {
       field.dispatchEvent(new Event(field===q?'input':'change'));
       (field.closest('#extra-filters') ? byId('more-filters') : field).focus();
     });
-  }
-  const shortcuts=byId('pins');
-  shortcuts.replaceChildren();
-  if(proj.value){
-    const pinned=pins.has(proj.value), name=proj.selectedOptions[0].text;
-    shortcut(shortcuts,pinned?'Remove project shortcut':'Add project shortcut',()=>{flip(pins,'pinned-projects',proj.value);byId('pins').firstChild.focus();},
-      pinned?'Remove the '+name+' button from this row':'Keep a '+name+' button in this row, to switch to this project in one click');
-  }
-  for(const [path,name] of allProjectOptions()) {
-    if(path!==proj.value&&pins.has(path))shortcut(shortcuts,name,()=>{
-      if(![...proj.options].some(o=>o.value===path))proj.add(new Option(name,path));
-      proj.value=path;
-      proj.dispatchEvent(new Event('change'));
-    },'Show only '+name);
   }
   const mode=byId('sort-order').value;
   const rank=d=>({
