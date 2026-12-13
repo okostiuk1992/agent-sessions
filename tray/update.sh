@@ -14,7 +14,7 @@ if [ "$1" = restart ]; then
 error = startup.update_menu_bar_app()
 if error: sys.exit(error)' && touch sessions.py
     ); then exit 0; fi
-    open -a "Agent Sessions" || true
+    open -g -a "Agent Sessions" --args --updated || true
     osascript -e 'display alert "Agent Sessions could not restart." message "Check ~/Library/Logs/AgentSessions-update.log for details."'
     exit 1
 fi

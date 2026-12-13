@@ -56,7 +56,7 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
         if byLaunchAgent {
             others.forEach { $0.terminate() }  // started at login or after a rebuild: this copy replaces any other
         } else {
-            openPage()  // opened by you: the page is what you came for
+            if !CommandLine.arguments.contains("--updated") { openPage() }
             if !others.isEmpty {  // one icon is enough
                 NSApp.terminate(nil)
                 return

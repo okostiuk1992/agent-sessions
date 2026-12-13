@@ -74,7 +74,7 @@ def update_menu_bar_app():
     def restart():
         if read_startup()["tray"]:
             return set_menu_bar_icon(True)
-        result = subprocess.run(["open", TRAY_BUNDLE], capture_output=True, text=True)
+        result = subprocess.run(["open", "-g", TRAY_BUNDLE, "--args", "--updated"], capture_output=True, text=True)
         return "" if not result.returncode else result.stderr.strip() or "Cannot open Agent Sessions."
 
     return build_menu_bar_app(restart)

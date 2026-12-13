@@ -105,4 +105,5 @@ class UpdateTests(unittest.TestCase):
                 launch.return_value = subprocess.CompletedProcess([], 0)
                 self.assertFalse(startup.update_menu_bar_app())
                 self.assertTrue((app / "new").exists())
+                self.assertEqual(launch.call_args.args[0], ["open", "-g", str(app), "--args", "--updated"])
                 enable.assert_not_called()
