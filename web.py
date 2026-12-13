@@ -660,6 +660,12 @@ def icon(key):
     return f"<svg viewBox='0 0 24 24' aria-hidden=true><path d='{ICONS[key]}'></path></svg>"
 
 
+PAGE_DESCRIPTIONS = {
+    "active": "This page shows sessions that are running, waiting for your input, or stalled.",
+    "working": "This page shows only sessions where an agent is currently working.",
+}
+
+
 def navigation(tabs, group):
     entries = {key: (label, n) for key, label, n in tabs}
     links = []
@@ -675,7 +681,8 @@ def navigation(tabs, group):
             count = f" <span class={style}>{n}</span>" if n is not None else ""
             if key == "favorites":
                 count = " <span id=favorite-count class=muted></span>"
-            links.append(f"<a class=tab title='{label}' href='{url}'{current}>{icon(key)}<span>{label}{count}</span></a>")
+            tooltip = html.escape(PAGE_DESCRIPTIONS.get(key, label))
+            links.append(f"<a class=tab title='{tooltip}' href='{url}'{current}>{icon(key)}<span>{label}{count}</span></a>")
     return "".join(links)
 
 
@@ -902,6 +909,7 @@ def index_page(group, project="", qs=None):
     available = html.escape(json.dumps([f"{s['tool']}:{s['id']}" for s in everything]))
     nav = navigation(tabs, group)
     heading = next(label for key, label, _ in tabs if key == group)
+    description = PAGE_DESCRIPTIONS.get(group)
     if group == "overview":
         groups = overview_html(sessions, tabs, day_chats, project)
     elif group == "favorites":
@@ -991,6 +999,7 @@ Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></detail
 <div class=page-heading><h1>{"All sessions" if group == "all" else heading}{'<span id=matches-count role=status></span>' if queue else tally}</h1>
 {'<button class=alt id=toggle-filters aria-controls=filters hidden>Search and filters</button>' if review_tools else ""}
 {sort}{COLLAPSE[0]}
+{f'<p class=muted>{html.escape(description)}</p>' if description else ""}
 </div>
 {tools}{review_tools}
 <div class=split><div class=list>{settings_html(qs or {}) if group == "settings" else ""}<div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>

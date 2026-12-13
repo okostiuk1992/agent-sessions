@@ -366,6 +366,7 @@ body:has(.divider.dragging){cursor:col-resize;user-select:none}
 
 .page-heading{margin-bottom:16px;gap:8px}
 .page-heading h1{margin-bottom:0}
+.page-heading p{flex-basis:100%;margin:0}
 .page-heading button.alt,.page-heading select,#more-filters{font-size:13px;height:36px;padding:6px 10px}
 #matches-count,.tally{font-weight:500;color:var(--muted);font-size:16px}
 #filters #q{flex:1 1 190px;height:36px;max-width:100%}
