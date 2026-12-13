@@ -117,6 +117,8 @@ function updateList(page) {
       row.querySelector(focused.matches('button') ? 'button' : '.latest')?.focus({preventScroll:true});
     }
   }
+  markPreview();
+  if (!preview.hidden) loadPreview(full.href, true);
   tabs.dataset.version = page.querySelector('nav.tabs').dataset.version;
 }
 let updating = false;
@@ -138,3 +140,67 @@ async function refresh() {
   } finally { updating = false; }
 }
 setInterval(refresh, 2000);
+
+const preview = byId('preview'), full = byId('full'), conversation = byId('conversation');
+let requestId = 0;
+function markPreview() {
+  for (const link of results.querySelectorAll('.latest')) {
+    const current = !preview.hidden && link.href === full.href;
+    const row = link.closest('tr');
+    row.classList.toggle('selected', current);
+    const button = row.querySelector('.inspect');
+    button.setAttribute('aria-expanded', current);
+    button.setAttribute('aria-label', (current ? 'Close details for ' : 'Show details for ') + link.textContent);
+  }
+}
+function closePreview() {
+  const focus = results.querySelector('.selected .latest');
+  requestId++;
+  preview.hidden = true;
+  conversation.replaceChildren();
+  markPreview();
+  focus?.focus({preventScroll:true});
+}
+async function loadPreview(url, live = false) {
+  const request = ++requestId;
+  if (!live) {
+    preview.hidden = false;
+    full.href = url;
+    markPreview();
+    conversation.textContent = 'Loading conversation…';
+    preview.scrollTop = 0;
+    byId('close-preview').focus({preventScroll:true});
+  }
+  try {
+    const article = parsePage(await readPage(url)).getElementById('transcript');
+    if (request !== requestId) return;
+    if (!article) throw Error('Transcript unavailable');
+    article.querySelector('#collapse').remove();
+    article.removeAttribute('id');
+    if (live) {
+      if (conversation.contains(document.activeElement)) return;
+      const previous = new Map([...conversation.querySelectorAll('.turn')].map(d => [d.dataset.key,d.open]));
+      for (const d of article.querySelectorAll('.turn')) {
+        if (previous.has(d.dataset.key)) d.open = previous.get(d.dataset.key);
+      }
+    }
+    const position = preview.scrollTop;
+    conversation.replaceChildren(article);
+    preview.scrollTop = position;
+  } catch (error) {
+    if (request === requestId) conversation.textContent = 'Could not load this session. '+error.message;
+  }
+}
+results.addEventListener('click', event => {
+  const target = event.target.closest('.latest,.inspect');
+  if (!target || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  const link = target.closest('tr').querySelector('.latest');
+  if (!preview.hidden && link.href === full.href) closePreview();
+  else loadPreview(link.href);
+});
+byId('close-preview').onclick = closePreview;
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !preview.hidden && !document.querySelector('dialog[open]')) closePreview();
+});
+markPreview();

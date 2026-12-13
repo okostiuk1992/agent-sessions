@@ -149,7 +149,7 @@ def _rows(sessions, in_project=False, group=""):
         labels += _agents_html(s)
         rows.append(
             f"<tr data-search='{search}' data-session='{s['tool']}:{html.escape(s['id'])}' data-ts='{int(s['ts'])}'>"
-            f"<td class=title>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
+            f"<td class=title><button class=inspect aria-label=Preview aria-expanded=false>›</button>{dot}<a class=latest href='/s?tool={s['tool']}&id={html.escape(s['id'])}'>{html.escape(s['prompt'] or '(no prompt)')}</a>{first}"
             f"<div class=muted>{wait}{'' if in_project else f"<span class=pchip title='{html.escape(project, quote=True)}'>{project_html(project_of(s), parent=False)}</span>"}</div>{question}{labels}</td>"
             f"<td><span class='tag {s['tool']}'>{s['tool']}</span><div class=muted>{html.escape(', '.join(s['models']))}</div>{_tokens_html(s)}</td>"
             f"<td class=muted><time title='{when}' data-time='{int(s['ts'])}'>{when}</time></td><td>{open_form(s)}</td></tr>")
@@ -544,7 +544,9 @@ def index_page(group, project=""):
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
 <div class=bar><input {"hidden" if group in ("overview", "today", "worktrees") else ""} type=search aria-label="Search this view" id=q placeholder="Search prompts, projects, models">{COLLAPSE[0]}</div>
-<div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></section></div>
+<div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
+<aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
+<button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
 <script>{JS}</script>{COLLAPSE[1]}"""
     return page("Agent sessions", body)
 
@@ -647,6 +649,23 @@ def _messages_html(turn, you="You"):
     return "".join(parts)
 
 
+def session_context(s):
+    parts = []
+    if s["status"] == "waiting":
+        parts.append(f"<p class=wait>{html.escape(s['question'] or s['detail'])}</p>")
+    if s["agents"]:
+        parts.append(f"<details open><summary>Subagents ({len(s['agents'])})</summary>{_agents_html(s, len(s['agents']))}</details>")
+    for work in s["work"]:
+        files = "".join(f"<li>{label} · <code>{html.escape(path)}</code></li>"
+                        for key, label in (("dirty", "Uncommitted"), ("unpushed", "Not pushed")) for path in work[key])
+        parts.append(f"<details open><summary>{_work_badge(work)}</summary><ul>{files}</ul></details>")
+    if s["overlap"]:
+        conflicts = "".join(f"<li>{html.escape(other['title'])} · {html.escape(', '.join(other['files']))}</li>"
+                            for other in s["overlap"].values())
+        parts.append(f"<details open><summary>File overlaps</summary><ul>{conflicts}</ul></details>")
+    return "".join(parts)
+
+
 def session_page(s, open_turns=3, parent=None, agent=None):
     """The chat as turns, newest first: your message, then the agent's
     replies in order. The newest few are open; the rest show the prompt.
@@ -673,10 +692,12 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         title = s["title"] or "(no prompt)"
         top = "<p><a href='/?g=all'>← All sessions</a></p>"
         actions = f"<div class=actions>{open_form(s)}<code>{html.escape(resume_command(s))}</code></div>"
-    body = f"""{top}<h1>{html.escape(title)}</h1>
+        title = s["prompt"] or title
+        actions += session_context(s)
+    body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{s['tool']}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}
-<div class=bar data-version='{transcript_version(s) if parent else chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}{CHAT_JS}{COLLAPSE[1]}"""
+<div class=bar data-version='{transcript_version(s) if parent else chat_version(s)}'><span class=muted>{len(turns)} turn{'s' if len(turns) != 1 else ''}, newest first</span>{COLLAPSE[0]}</div>{''.join(blocks)}</article>{CHAT_JS}{COLLAPSE[1]}"""
     return page(title, body)
 
 

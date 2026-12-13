@@ -161,7 +161,8 @@ class Markdown(unittest.TestCase):
         self.assertNotIn("'onmouseover", web._inline("https://x.com/a'onmouseover='alert(1)"))
 
     def test_page_shows_newest_turn_first(self):
-        s = {"tool": "claude", "id": "x", "title": "t", "models": [], "cwd": "", "archived": False,
+        s = {"prompt": "bravo", "agents": [], "work": [], "overlap": {},
+             "tool": "claude", "id": "x", "title": "t", "models": [], "cwd": "", "archived": False,
              "status": "idle", "detail": "", "question": "",
              "messages": [("user", "alpha", ""), ("assistant", "oscar", ""), ("user", "bravo", ""), ("assistant", "tango", "")]}
         page = web.session_page(s)

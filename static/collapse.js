@@ -1,7 +1,7 @@
 
 (() => {
   const button = document.getElementById('collapse');
-  const all = () => [...document.querySelectorAll('#results details[data-key]:not([hidden]),main>.turn')];
+  const all = () => [...document.querySelectorAll('#results details[data-key]:not([hidden]),#transcript>.turn')];
   function sync() {
     button.hidden = !all().length;
     button.textContent = all().some(d => d.open) ? 'Collapse all' : 'Expand all';

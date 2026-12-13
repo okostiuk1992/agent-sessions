@@ -163,6 +163,11 @@ class Pages(unittest.TestCase):
         self.assertIn("Show all projects", page)
         self.assertNotIn("ready one", page)
 
+    def test_transcript_includes_session_context(self):
+        self.assertIn("Which repo?", check(self, web.session_page(SAMPLE[2])))
+        self.assertIn("Uncommitted · <code>a.py", check(self, web.session_page(SAMPLE[4])))
+        self.assertIn("Subagents (1)", check(self, web.session_page(SAMPLE[0])))
+
     def test_chat_page(self):
         page = check(self, web.session_page(state._snapshot[0]))
         self.assertIn("<b>Done.</b>", page)
