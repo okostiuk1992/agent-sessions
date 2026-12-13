@@ -75,10 +75,12 @@ def metadata(sessions):
         cwd = session["cwd"]
         if cwd not in digests:
             digests[cwd] = repository_digest(cwd)
+        parent = None
         if digests[cwd]:
-            rows.append({"project": digests[cwd], "key": session["tool"] + ":" + session["id"],
+            parent = {"project": digests[cwd], "key": session["tool"] + ":" + session["id"],
                          "tokens": session.get("tokens_today", [0])[0],
-                         "files": overlaps(session), "status": "archived" if session.get("archived") else session["status"]})
+                         "files": overlaps(session), "status": "archived" if session.get("archived") else session["status"]}
+            rows.append(parent)
         for agent in session.get("agents", []):
             child = agent["session"]
             if not child and not agent["log"]:
@@ -88,9 +90,14 @@ def metadata(sessions):
                 digests[folder] = repository_digest(folder)
             if digests[folder]:
                 tool = child["tool"] if child else session["tool"]
-                rows.append({"project": digests[folder], "key": tool + ":" + agent["id"],
-                             "parent": session["tool"] + ":" + session["id"],
-                             "status": "active" if agent["running"] else "idle"})
+                row = {"project": digests[folder], "key": tool + ":" + agent["id"],
+                       "parent": session["tool"] + ":" + session["id"],
+                       "status": "active" if agent["running"] else "idle"}
+                if digests[folder] != digests[cwd]:
+                    row["tokens"] = agent["tokens_today"]
+                    if parent:
+                        parent["tokens"] -= row["tokens"]
+                rows.append(row)
     return rows
 
 

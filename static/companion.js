@@ -117,7 +117,7 @@
       }
     }
     return rows.length ? [element("h2", "MemConstruct · Linked chats in the last 24 hours"),
-      element("div", "Tokens include sub-agents today. Memory counts cover linked tasks. Only tasks with verdicts contribute to the pass rate. These figures show association only.", "muted"),
+      element("div", "Today’s tokens include sub-agents in the same repository. Memory counts cover linked tasks. Only tasks with verdicts contribute to the pass rate. These figures show association only.", "muted"),
       ...rows] : [];
   }
   function render() {

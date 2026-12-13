@@ -33,10 +33,10 @@ class ConnectionTests(unittest.TestCase):
             send.assert_not_called()
 
     def test_subagent_identity(self):
-        agent = dict(id="child", running=False, session=dict(cwd="/child", tool="codex"))
+        agent = dict(id="child", running=False, tokens_today=0, session=dict(cwd="/child", tool="codex"))
         with patch.object(memc, "repository_digest", side_effect=lambda path: path):
             rows = memc.metadata([dict(cwd="/parent", tool="claude", id="sid", status="active", agents=[agent])])
-        self.assertEqual(rows[1], dict(key="codex:child", project="/child", status="idle", parent="claude:sid"))
+        self.assertEqual(rows[1], dict(key="codex:child", project="/child", status="idle", parent="claude:sid", tokens=0))
 
     def test_relative_overlaps(self):
         session = dict(cwd="/app", overlap={"a": {"files": ["/app/b.py", "/another/secret", "/app/../x"]}})
@@ -90,3 +90,17 @@ class ConnectionTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 thread.join()
+
+    def test_usage_splits_only_other_repositories(self):
+        import state
+        from datetime import datetime
+        today = datetime.now().strftime("%Y-%m-%d")
+        def child(folder, n):
+            return dict(id=folder, session=dict(cwd=folder, tool="codex"), running=False, tokens={today:[n,0]})
+        chat=dict(cwd="main", id="sid", tool="claude", status="active", tokens={today:[10,0]},
+                  agents=[child("main",5),child("other",19)])
+        state.count_tokens_today([chat])
+        with patch.object(memc,"repository_digest",side_effect=lambda folder: folder):
+            rows=memc.metadata([chat])
+        self.assertEqual(chat["tokens_today"],[34,0])
+        self.assertEqual([row.get("tokens",0) for row in rows],[15,0,19])

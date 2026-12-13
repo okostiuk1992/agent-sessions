@@ -312,6 +312,8 @@ def count_tokens_today(sessions):
     """Set s["tokens_today"]: [total, cached input] the chat and its sub-agents used on today's local date."""
     today = datetime.now().strftime("%Y-%m-%d")
     for s in sessions:
+        for agent in s["agents"]:
+            agent["tokens_today"] = agent["tokens"].get(today, [0, 0])[0]
         days = [s["tokens"], *(a["tokens"] for a in s["agents"])]
         s["tokens_today"] = [sum(d.get(today, [0, 0])[i] for d in days) for i in (0, 1)]
 
