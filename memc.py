@@ -57,8 +57,9 @@ def overlaps(session):
     paths = set()
     for item in session["overlap"].values():
         for name in item["files"]:
-            full = os.path.normpath(os.path.expanduser(name))
-            if not full.startswith(repo["root"] + os.sep):
+            folder, filename = os.path.split(os.path.expanduser(name))
+            full = os.path.join(os.path.realpath(folder), filename)
+            if filename in ("", ".", "..") or not full.startswith(repo["root"] + os.sep):
                 continue
             owner = repo_state(os.path.dirname(full))
             relative = os.path.relpath(full, repo["root"])
@@ -104,14 +105,20 @@ def refresh(snapshot):
             child = agent["session"]
             if child:
                 folders[child["tool"] + ":" + agent["id"]] = child["cwd"]
+    expected = {}
+    for row in rows:
+        expected.setdefault(row["project"], set()).add(row["key"])
     for path in paths:
         try:
             projects = exchange(path, sessions=rows).get("projects")
             if isinstance(projects, dict):
                 for digest, project in projects.items():
-                    key = next((r["key"] for r in rows if r["project"] == digest), None)
-                    if key and isinstance(project, dict):
-                        project["label"] = main_repo(folders[key])
+                    if (digest not in expected or not isinstance(project, dict)
+                            or not isinstance(project.get("sessions"), dict)
+                            or set(project["sessions"]) != expected[digest]):
+                        raise ValueError("The session list changed.")
+                    key = next(iter(project["sessions"]))
+                    project["label"] = main_repo(folders[key])
                 _feed = (time.monotonic() + 35, path, projects)
                 return
         except (OSError, ValueError, RecursionError):
@@ -131,6 +138,7 @@ def watch(snapshot):
         except (OSError, ValueError) as exc:
             print("Cannot refresh MemConstruct:", exc, flush=True)
         time.sleep(12)
+
 
 def open_target(key):
     expires, path, _ = _feed

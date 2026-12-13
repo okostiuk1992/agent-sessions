@@ -820,7 +820,9 @@ def session_page(s, open_turns=3, parent=None, agent=None):
         title = s["prompt"] or title
         actions += session_context(s)
     key = html.escape(s["tool"] + ":" + (agent["id"] if parent else s["id"]))
-    actions += f"<section class=memory-slot data-memory='{key}' hidden></section>"
+    review = " data-review" if not parent and s["status"] == "review" and not s["archived"] else ""
+    changes = sum(len(w["dirty"]) + len(w["unpushed"]) for w in s.get("work", []))
+    actions += f"<section class=memory-slot data-memory='{key}' data-changes='{changes}'{review} hidden></section>"
     body = f"""{top}<article id=transcript><h1>{html.escape(title)}</h1>
 <p><span class='tag {s['tool']}'>{APP_NAMES[s['tool']]}</span> <span class=muted>{html.escape(', '.join(s['models']) or '')} · {html.escape(s['cwd'].replace(HOME, '~'))}</span></p>
 {actions}{note}

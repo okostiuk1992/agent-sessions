@@ -557,7 +557,8 @@ def watch_prs(interval=30):
 
 def chat_version(s):
     """A digest of what a chat's page shows: its messages and status."""
-    shown = [s["messages"], s["status"], s["detail"], s["question"], s["archived"]]
+    shown = [s["messages"], s["status"], s["detail"], s["question"], s["archived"],
+             s.get("work"), s.get("overlap")]
     return hashlib.sha1(json.dumps(shown, default=str).encode()).hexdigest()[:16]
 
 

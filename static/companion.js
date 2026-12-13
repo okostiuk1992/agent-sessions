@@ -31,13 +31,44 @@
     item.title = "Counts include distinct memories from linked tasks. Verified memories are currently active. Pending memories need review.";
     return item;
   }
-  function session(project, key, compact) {
+  function finish(project, key, tasks, changes) {
+    const guide = element("div", "", "finish-session");
+    guide.append(element("h3", "Finish session"));
+    const steps = element("ol", "");
+    const step = (label, ...controls) => {
+      const row = element("li", "");
+      row.append(element("span", label), ...controls);
+      steps.append(row);
+    };
+    step(changes ? "Check the outstanding changes listed above." : "Check the conversation. No outstanding changes are listed.");
+    const candidates = tasks.flatMap(task => project.review[task] || []);
+    if (candidates.length) step("Verify proposed memories.", ...candidates.map(item => action("Review #" + item.id, item.link)));
+    else step(tasks.length ? "No linked memories need verification." : "No recorded task matches this session.");
+    if (tasks.length) step("Review task verdicts.", ...tasks.map(task => action(task + " · " + project.verdicts[task], project.links[task])));
+    step("Choose verified memories to share, if needed.", action("Team sharing", project.sharing));
+    const form = element("form", "");
+    form.method = "post";
+    form.action = "/reviewed";
+    for (const [name, value] of [["tool", key.split(":")[0]], ["id", key.slice(key.indexOf(":") + 1)]]) {
+      const field = element("input", "");
+      field.type = "hidden";
+      field.name = name;
+      field.value = value;
+      form.append(field);
+    }
+    form.append(element("button", "Mark session reviewed"),
+      element("span", "This only clears the session from Ready for review.", "muted"));
+    guide.append(steps, form);
+    return guide;
+  }
+  function session(project, key, slot) {
+    const compact = slot.classList.contains("memory-summary");
     const tasks = project.tasks[key] || [];
     const stats = project.indicators[key];
     const related = project.related?.[key] || [];
     if (compact) {
       const nodes = stats ? [summary(stats)] : [];
-      if (related.length) nodes.push(element("span", " · " + related.length + " related to file overlaps", "muted"));
+      if (related.length) nodes.push(element("span", (stats ? " · " : "") + related.length + " related to file overlaps", "muted"));
       return nodes;
     }
     const suggestions = related.map(item => {
@@ -46,8 +77,15 @@
         action("#" + item.id + " · " + item.claim, item.link));
       return row;
     });
-    return [element("strong", "MemConstruct"), ...(stats && !project.sessions[key].parent ? [element("span", project.sessions[key].tokens.toLocaleString() + " tokens today", "muted")] : []), ...(stats ? [summary(stats)] : []), action("Project overview", project.overview),
-      ...tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task])),
+    const header = [element("strong", "MemConstruct")];
+    if (stats && !project.sessions[key].parent) {
+      header.push(element("span", project.sessions[key].tokens.toLocaleString() + " tokens today", "muted"));
+    }
+    if (stats) header.push(summary(stats));
+    return [...header, action("Project overview", project.overview),
+      ...(slot.hasAttribute("data-review") && project.sessions[key].status === "review"
+        ? [finish(project, key, tasks, Number(slot.dataset.changes))]
+        : tasks.map(task => action("Task " + task + " · " + project.verdicts[task], project.links[task]))),
       ...(suggestions.length ? [element("strong", "Verified memories for overlapping files", "memory-line"), ...suggestions] : [])];
   }
   function scoped() {
@@ -87,8 +125,13 @@
       if (painted.get(slot) === projects) continue;
       painted.set(slot, projects);
       const key = slot.dataset.memory;
-      const project = Object.values(projects).find(p => Object.hasOwn(p.sessions, key));
-      const nodes = key === "usage" ? usage() : key === "overview" ? attention() : project ? session(project, key, slot.classList.contains("memory-summary")) : [];
+      let nodes;
+      if (key === "usage") nodes = usage();
+      else if (key === "overview") nodes = attention();
+      else {
+        const matches = Object.values(projects).filter(p => Object.hasOwn(p.sessions, key));
+        nodes = matches.length === 1 ? session(matches[0], key, slot) : [];
+      }
       slot.hidden = !nodes.length;
       slot.replaceChildren(...nodes);
     }
@@ -98,7 +141,11 @@
     if (JSON.stringify(projects) !== JSON.stringify(next)) projects = next;
     render();
   }
-  new MutationObserver(render).observe(document.querySelector("main"), { childList: true, subtree: true });
+  if (!document.querySelector("#workspace, #transcript")) return;
+  new MutationObserver(changes => {
+    if (changes.some(change => [...change.addedNodes].some(node =>
+      node.nodeType === 1 && (node.matches("[data-memory]") || node.querySelector("[data-memory]"))))) render();
+  }).observe(document.querySelector("main"), { childList: true, subtree: true });
   refresh();
   setInterval(refresh, 12000);
 })();

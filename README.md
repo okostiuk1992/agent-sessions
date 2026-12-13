@@ -66,3 +66,21 @@ Settings can also turn on **browser notifications**: while a tab of the page is 
 ## Working on it
 
 See `CLAUDE.md`: where each harness keeps its data, the module layout, and the rules the page uses. Tests: `python3 -m unittest discover tests` (also run on every push). The server reloads itself when code changes.
+
+## Review a session with MemConstruct
+
+Start `memc ui` under the same local account. The connection is optional.
+**Overview** shows project review queues. **Usage** shows tokens and task verdicts for linked chats.
+Select a session to see counts for delivered, created, verified and pending memories.
+The apps match Git worktrees by their common directory. A task link requires a matching agent and recorded session ID.
+
+For file overlaps, MemConstruct matches file names to project domains.
+A preview can show up to three active memory excerpts. Check the changes before you assume a conflict.
+
+Open a session in **Ready for review**. Use **Finish session** to review changes, proposed memories, task verdicts and sharing options.
+**Mark session reviewed** only clears the local review notice. Each memory decision, verdict and export needs a separate action.
+
+The apps use a private local socket. Agent Sessions sends repository hashes, session identifiers, statuses, token totals and up to 30 relative overlap paths per chat.
+MemConstruct returns counts, task identifiers, verdicts, navigation keys and short verified claims.
+The connection excludes prompts, transcripts, proofs and the MemConstruct UI token.
+Set `MEMC_SESSION_LINK=0` before you start either app to disable the connection.

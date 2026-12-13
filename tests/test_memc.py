@@ -42,3 +42,51 @@ class ConnectionTests(unittest.TestCase):
         session = dict(cwd="/app", overlap={"a": {"files": ["/app/b.py", "/another/secret", "/app/../x"]}})
         with patch.object(memc, "repo_state", return_value={"root": "/app"}):
             self.assertEqual(memc.overlaps(session), ["b.py"])
+
+    def test_finish_only_for_ready_sessions(self):
+        from test_pages import chat, web
+        for status in ("review", "active", "waiting", "idle"):
+            page = web.session_page(chat("id", "Prompt", status=status)).split("</article>")[0]
+            self.assertIn("data-memory='claude:id'", page)
+            self.assertEqual(" data-review hidden" in page, status == "review")
+
+    def test_overlap_with_symlinked_parent(self):
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root/"app").mkdir()
+            (root/"alias").symlink_to(root/"app")
+            session = dict(cwd=str(root/"app"), overlap={"peer": {"files":[str(root/"alias"/"billing.py")]}})
+            with patch.object(memc, "repo_state", return_value={"root": str(root/"app")}):
+                self.assertEqual(memc.overlaps(session), ["billing.py"])
+
+    def test_unrelated_response_is_ignored(self):
+        with patch.object(memc, "endpoints", return_value=["test"]), patch.object(memc, "exchange",
+                return_value={"projects":{"unknown":{"sessions":{}}}}):
+            memc.refresh(lambda: [])
+        self.assertEqual(memc.projects(), {})
+
+    def test_local_actions_require_the_page_origin(self):
+        from http.client import HTTPConnection
+        from http.server import HTTPServer
+        from threading import Thread
+        import web
+        with HTTPServer(("127.0.0.1", 0), web.Handler) as server, patch.object(web, "PORT", 0):
+            web.PORT = server.server_port
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                local = "http://127.0.0.1:" + str(web.PORT)
+                with patch.object(memc, "open_target", return_value=True) as launch:
+                    for origin, flag, expected in [(local, "0", 403), ("http://example.org", "1", 403), (local, "1", 200)]:
+                        client = HTTPConnection("127.0.0.1", web.PORT, timeout=3)
+                        client.request("POST", "/memory/open", "key=example",
+                                       {"Origin": origin, "X-Agent-Sessions": flag})
+                        response = client.getresponse()
+                        self.assertEqual(response.status, expected)
+                        response.read()
+                        client.close()
+                    launch.assert_called_once_with("example")
+            finally:
+                server.shutdown()
+                thread.join()

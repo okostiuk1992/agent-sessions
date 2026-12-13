@@ -324,3 +324,10 @@ main:has(.settings){max-width:950px;padding-top:0}
 .memory-summary::before{content:"Memory · ";font-size:12px;color:var(--link)}
 
 .memory-line{flex-basis:100%;display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap}
+
+.finish-session{flex-basis:100%;min-width:0;border-top:1px solid var(--border);padding-top:12px}
+.finish-session h3{margin:0;font-size:15px}
+.finish-session ol{padding-left:22px;margin:8px 0 14px}
+.finish-session li{margin:6px 0}
+.finish-session li button{margin:3px 0 3px 6px}
+.finish-session form{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
