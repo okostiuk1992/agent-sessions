@@ -124,6 +124,14 @@ class CodexTranscript(unittest.TestCase):
         self.assertIsNone(harness.parse_codex(transcript([codex("session_meta", id="c2", parent_thread_id="c1")])))
 
 
+class GitChanges(unittest.TestCase):
+    def test_rename_and_copy_sources_are_not_status_entries(self):
+        from unittest.mock import patch
+        with patch.object(repos, "repository_root", return_value="/repo"), patch.object(repos, "_git", side_effect=[ "R  new\0original.py\0C  copy\0source.py\0 M next\0", "", "", "main"]):
+            self.addCleanup(repos._git_cache.pop, "/repo", None)
+            self.assertEqual(repos.repo_state("/repo")["dirty"], {"new", "copy", "next"})
+
+
 class Overlaps(unittest.TestCase):
     def test_same_title_chats_stay_apart(self):
         chats = [{"tool": "claude", "id": i, "title": "First", "prompt": "Same", "archived": False} for i in "abc"]

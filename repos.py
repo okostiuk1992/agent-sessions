@@ -55,7 +55,14 @@ def repo_state(cwd):
     root = repository_root(cwd)
     if root:
         status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all") or ""
-        dirty = {entry[3:] for entry in status.split("\0") if len(entry) > 3}
+        dirty = set()
+        entries = iter(status.split("\0"))
+        for entry in entries:
+            if len(entry) <= 3:
+                continue
+            dirty.add(entry[3:])
+            if "R" in entry[:2] or "C" in entry[:2]:
+                next(entries, None)  # Git gives the source path after the destination.
         # Unpushed: commits on this branch missing from its upstream, or from every remote branch when it has none.
         upstream = _git(root, "rev-parse", "--abbrev-ref", "@{u}", expected=True)
         log = ["log", "@{u}..HEAD"] if upstream else ["log", "HEAD", "--not", "--remotes"]
