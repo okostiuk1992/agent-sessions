@@ -530,6 +530,21 @@ class Reviewed(unittest.TestCase):
         state.REVIEWED_FILE = os.path.join(TMP.name, "reviewed.json")
         self.addCleanup(setattr, state, "REVIEWED_FILE", old)
 
+    def test_review_form_rechecks_the_current_revision(self):
+        from io import BytesIO
+        from unittest.mock import patch
+        old = dict(tool="codex", id="sample", ts=100, status="review", archived=False)
+        body = b"tool=codex&id=sample&stamp=100"
+        handler = web.Handler.__new__(web.Handler)
+        host = f"localhost:{web.PORT}"
+        handler.headers = {"Host": host, "Origin": "http://" + host, "Content-Length": str(len(body))}
+        handler.path = "/reviewed"
+        handler.rfile = BytesIO(body)
+        with patch.object(state, "_snapshot", [old]), patch.object(state, "all_sessions", return_value=[dict(old, ts=101)]), patch.object(handler, "_send") as send:
+            handler.do_POST()
+            self.assertEqual(send.call_args.args[0], 409)
+            self.assertNotIn("codex:sample", state.reviewed())
+
     def test_batch_checks_all_revisions_before_writing(self):
         chats = [dict(tool="claude", id=name, ts=123.25, status="review") for name in ("one", "two")]
         targets = {"claude:one": "123.25", "claude:two": "123.25"}
@@ -551,7 +566,7 @@ class Reviewed(unittest.TestCase):
     def test_cleared_until_newer_activity(self):
         now = time.time()
         s = {"tool": "claude", "id": "a", "ts": now - 60, "status": "review", "detail": "Ready"}
-        state.mark_reviewed(s)
+        self.assertTrue(state.review_batch([s], {"claude:a": None}, "reviewed", single=True))
         state.apply_reviewed([s], now)
         self.assertEqual(s["status"], "idle")
         later = {**s, "ts": now, "status": "review", "detail": "Ready again"}  # the agent did more
@@ -560,11 +575,11 @@ class Reviewed(unittest.TestCase):
 
     def test_defer_and_reopen(self):
         chat = dict(tool="claude", id="pending", ts=time.time(), status="review")
-        state.mark_reviewed(chat, "later")
+        self.assertTrue(state.review_batch([chat], {"claude:pending": str(chat["ts"])}, "later", single=True))
         copy = chat.copy()
         state.apply_reviewed([copy], time.time())
         self.assertEqual(copy["review_choice"], "later")
-        state.mark_reviewed(copy, "reopen")
+        self.assertTrue(state.review_batch([copy], {"claude:pending": str(copy["ts"])}, "reopen", single=True))
         state.apply_reviewed([chat], time.time())
         self.assertEqual(chat["status"], "review")
 

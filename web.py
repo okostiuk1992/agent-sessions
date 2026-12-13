@@ -17,7 +17,7 @@ import state
 from alerts import (PHONE_KINDS, mac_alert, mac_app_status, note_mac_app, read_mac_settings, read_phone_settings, recent, save_mac_settings,
                     save_phone_settings, send_phone)
 from startup import read_startup, save_startup_settings
-from state import (archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees, mark_reviewed,
+from state import (archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
                    open_in_app, open_in_terminal, project_of, projects_of_chat, rank_projects, resume_command,
                    set_hidden, snapshot, summarize_status, summarize_today, transcript_version, version, work_projects)
 
@@ -1284,10 +1284,16 @@ class Handler(BaseHTTPRequestHandler):
                 note = "saved=1"
             return self._send(303, "", headers=[("Location", f"/settings?{note}")])
         form = {k: v[0] for k, v in fields.items()}
+        back = [("Location", self.headers.get("Referer") or "/")]
+        if self.path in ("/reviewed", "/later", "/reopen"):
+            key = form.get("tool", "") + ":" + form.get("id", "")
+            if not state.review_batch(snapshot(refresh=True), {key: form.get("stamp")}, self.path[1:], single=True):
+                return self._send(409, "The session changed. Refresh before reviewing.", "text/plain")
+            snapshot(refresh=True)
+            return self._send(303, "", headers=back)
         s = find(form.get("tool"), form.get("id"))
         if not s:
             return self._send(404, "no such session", "text/plain")
-        back = [("Location", self.headers.get("Referer") or "/")]
         if self.path == "/archive":
             archive(s)
             snapshot(refresh=True)
@@ -1296,20 +1302,10 @@ class Handler(BaseHTTPRequestHandler):
             set_hidden(f"{s['tool']}:{s['id']}", False)
             snapshot(refresh=True)
             return self._send(303, "", headers=back)
-        if self.path not in ("/open", "/reviewed", "/later", "/reopen"):
-            return self._send(404, "not found", "text/plain")
         if self.path != "/open":
-            if "stamp" in form and form["stamp"] != str(s["ts"]):
-                return self._send(409, "The session changed. Refresh before reviewing.", "text/plain")
-            if self.path == "/reopen" and not s.get("review_choice"):
-                return self._send(409, "Review changed. Refresh the session.", "text/plain")
-            if self.path != "/reopen" and s["status"] != "review" and s.get("review_choice") != "later":
-                return self._send(409, "Review changed. Refresh the session.", "text/plain")
-            mark_reviewed(s, self.path[1:])
-        else:
-            # Prefer the harness's own app; use Terminal when asked, or when the app cannot show this chat.
-            if form.get("where") == "terminal" or not open_in_app(s):
-                open_in_terminal(resume_command(s))
+            return self._send(404, "not found", "text/plain")
+        if form.get("where") == "terminal" or not open_in_app(s):
+            open_in_terminal(resume_command(s))
         snapshot(refresh=True)
         self._send(303, "", headers=back)
 

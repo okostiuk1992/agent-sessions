@@ -91,22 +91,22 @@ def _set_mark(marks, key, stamp, decision):
         marks["later:" + key] = stamp
 
 
-def mark_reviewed(s, decision="reviewed"):
-    with _mark_lock:
-        marks = reviewed()
-        _set_mark(marks, f"{s['tool']}:{s['id']}", s["ts"], decision)
-        _save_reviewed(marks)
-
-
-def review_batch(chats, targets, decision):
+def review_batch(chats, targets, decision, *, single=False):
     """Check every displayed revision before saving any review decisions."""
     with _mark_lock:
         marks = reviewed()
         current = {f"{s['tool']}:{s['id']}": s for s in chats if not s.get("archived")}
         for key, stamp in targets.items():
             chat = current.get(key)
-            if not chat or str(chat["ts"]) != stamp:
+            # The menu bar sends no stamp. It acts on the latest ready session.
+            if not chat or (str(chat["ts"]) != stamp and not (single and stamp is None and decision == "reviewed")):
                 return False
+            choice = chat.get("review_choice")
+            if single and (decision == "reopen" or (choice == "later" and decision == "reviewed")):
+                prefix = "later:" if choice == "later" else ""
+                if not choice or marks.get(prefix + key) != chat["ts"]:
+                    return False
+                continue
             if decision in ("undo-reviewed", "undo-later"):
                 prefix = "later:" if decision == "undo-later" else ""
                 if marks.get(prefix + key) != chat["ts"]:
