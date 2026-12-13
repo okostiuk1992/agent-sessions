@@ -265,7 +265,7 @@ LISTS = {
 }
 
 
-EMPTY_FILTERED = {"stalled": "stalled sessions", "working": "working sessions", "overlap": "file overlaps", "failed": "failed checks", "today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
+EMPTY_FILTERED = {"activity": "session activity", "usage": "reported tokens today", "stalled": "stalled sessions", "working": "working sessions", "overlap": "file overlaps", "failed": "failed checks", "today": "activity today", "worktrees": "extra git worktrees", "active": "waiting or active chats", "all": "chats in the last 24 hours", "waiting": "chats waiting for you",
                   "review": "chats ready for review", "work": "unpushed work", "prs": "open pull requests", "archived": "archived chats"}
 
 
@@ -414,6 +414,8 @@ def settings_page(qs):
 
 
 ICONS = {
+    "activity": "M4 5h2m4 0h10M4 12h2m4 0h10M4 19h2m4 0h10",
+    "usage": "M4 20V9M12 20V4M20 20v-7",
     "overview": "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     "stalled": "M4 4h16v16H4zM10 9v6M14 9v6",
     "overlap": "M3 3h12v12H3zM15 9h6v12H9v-6",
@@ -430,7 +432,7 @@ ICONS = {
     "menu": "M3 4h18v16H3zM9 4v16",
 }
 SECTIONS = {"Workspace": ("overview", "active", "all", "archived"), "Needs attention": ("waiting", "review", "stalled"),
-            "Development": ("work", "overlap", "prs", "worktrees"), "Insights": ("today",), "System": ("settings",)}
+            "Development": ("work", "overlap", "prs", "worktrees"), "Insights": ("today", "activity", "usage"), "System": ("settings",)}
 
 
 def icon(key):
@@ -459,6 +461,54 @@ THEME = """<select id=theme aria-label="Color theme"><option value=system>System
 <option value=light>Light</option><option value=dark>Dark</option></select>"""
 
 
+def activity_html(sessions):
+    events = []
+    since = datetime.now().timestamp() - 86400
+    for s in sessions:
+        url = f"/s?tool={s['tool']}&id={quote(s['id'])}"
+        project = project_of(s)
+        source = f"{HARNESSES[s['tool']]} · {_labels.get(project, project)}"
+        dated = False
+        for role, text, stamp in s["messages"]:
+            at = _epoch(stamp)
+            if role in ("user", "assistant") and at and at >= since:
+                events.append((at, source, url, "Prompt" if role == "user" else "Reply", _title(text)))
+                dated = True
+        if not dated:
+            events.append((s["ts"], source, url, "Session", s["prompt"] or s["title"]))
+    if not events:
+        return "<p class=muted>No session activity in the last 24 hours.</p>"
+    rows = []
+    for at, source, url, label, title in sorted(events, key=lambda e: -e[0])[:200]:
+        search = html.escape(f"{source} {label} {title}".lower(), quote=True)
+        rows.append(f"<li data-search='{search}'><time>{datetime.fromtimestamp(at):%b %d, %H:%M}</time><span>{label}</span>"
+                    f"<a href='{url}'>{html.escape(title or 'Open session')}<small>{html.escape(source)}</small></a></li>")
+    return ("<p class='muted small'>Latest 200 prompts and replies in the last 24 hours. Sessions without dated messages show their latest activity.</p>"
+            f"<ol class=timeline>{''.join(rows)}</ol>")
+
+
+def usage_html(sessions):
+    total = sum(s["tokens_today"][0] for s in sessions)
+    if not total:
+        return "<p class=muted>No session has reported token usage today.</p>"
+    def breakdown(title, key):
+        buckets = {}
+        for s in sessions:
+            tokens, cached = s["tokens_today"]
+            if tokens:
+                bucket = buckets.setdefault(key(s), [0, 0])
+                bucket[0] += tokens
+                bucket[1] += cached
+        items = []
+        for name, (tokens, cached) in sorted(buckets.items(), key=lambda entry: -entry[1][0]):
+            items.append(f"<li><span>{html.escape(name)}</span><b>{tokens:,}</b>"
+                         f"<small>{cached:,} cached</small><progress aria-label='Share of tokens' value={tokens} max={total}></progress></li>")
+        return f"<section><h2>{title}</h2><ul class=breakdown>{''.join(items)}</ul></section>"
+    return (f"<h2>{total:,} tokens today</h2><p class=muted>Reported totals include subagents and archived sessions. Cached input counts toward the total.</p>"
+            "<div class=overview>" + breakdown("By agent", lambda s: HARNESSES[s["tool"]]) +
+            breakdown("By project", lambda s: _labels[project_of(s)]) + "</div>")
+
+
 def overview_html(sessions, tabs, day_chats, project):
     counts = {key: n for key, _, n in tabs}
     attention = [("waiting", "Waiting for your answer"), ("review", "Ready for review"),
@@ -471,7 +521,7 @@ def overview_html(sessions, tabs, day_chats, project):
     _, totals = summarize_today(day_chats, project)
     today = [("Sessions", totals["chats"]), ("Commits", totals["commits"]), ("PRs opened", totals["opened"]),
              ("PRs merged", totals["merged"]), ("Tokens", _count(totals["tokens"]))]
-    usage = "".join(f"<a href='/?g=today'>{label}<b>{value}</b></a>" for label, value in today)
+    usage = "".join(f"<a href='/?g={'usage' if label == 'Tokens' else 'today'}'>{label}<b>{value}</b></a>" for label, value in today)
     working = sorted((s for s in sessions if s["status"] == "active"), key=lambda s: -s["ts"])
     recent = _group("Working", working[:5], "working", heading=False) or "<p class=muted>No agents are working right now.</p>"
     return f"""<div class=overview><section><h2>Needs attention</h2><div class=attention>{items}</div></section>
@@ -520,13 +570,13 @@ def index_page(group, project=""):
     archived = [s for s in everything if s["archived"]]
     prs = state._open_prs  # read live: the pull request thread replaces it
     prs = prs if prs is None or not project else filter_prs(prs, project)
-    if group not in ("overview", "failed", "active", "prs", "today", "worktrees", "archived", *LISTS):
+    if group not in ("activity", "usage", "overview", "failed", "active", "prs", "today", "worktrees", "archived", *LISTS):
         group = "active"
     day_chats = chats_today(everything)
     tabs = [("active", "Active", sum(s["status"] in ("waiting", "stalled", "active") for s in sessions))]
     tabs += [(k, label, sum(bool(pick(s)) for s in sessions)) for k, (label, pick, *_) in LISTS.items()]
     tabs.append(("prs", "Pull requests", "…" if prs is None else len(prs)))
-    tabs.append(("today", "Today", len(day_chats)))
+    tabs.extend([("today", "Today", len(day_chats)), ("activity", "Activity", None), ("usage", "Usage", None)])
     trees = list_worktrees(all_projects if not project else [project], sessions)
     if all_projects or group == "worktrees":
         tabs.append(("worktrees", "Worktrees", sum(t["status"] == "safe" for _, t in trees)))
@@ -538,6 +588,10 @@ def index_page(group, project=""):
     heading = next(label for key, label, _ in tabs if key == group)
     if group == "overview":
         groups = overview_html(sessions, tabs, day_chats, project)
+    elif group == "usage":
+        groups = usage_html(everything)
+    elif group == "activity":
+        groups = activity_html(sessions)
     elif group == "failed":
         groups = _pr_table(failed) if failed != [] else "<p class=muted>No open pull requests have failed checks.</p>"
     elif group == "active":
@@ -576,14 +630,14 @@ def index_page(group, project=""):
     # A source the page cannot read: say so, rather than silently showing less.
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
                      f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
-    placeholder = {"prs": "Search repositories, branches or titles", "failed": "Search pull requests",
+    placeholder = {"activity": "Search activity", "prs": "Search repositories, branches or titles", "failed": "Search pull requests",
                    "worktrees": "Search branches and paths"}.get(group, "Search prompts, projects, models")
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
 <button id=menu aria-controls=links>{icon("menu")}<span>Navigation</span></button><div id=links>{nav}</div></nav>
 <section id=workspace data-group="{group}"><div id=health>{health}</div><h1>{heading}</h1>
-<div class=bar><input {"hidden" if group in ("overview", "today") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>
+<div class=bar><input {"hidden" if group in ("overview", "today", "usage") else ""} type=search aria-label="Search this view" id=q placeholder="{placeholder}">{git_filter(group)}{COLLAPSE[0]}</div>
 {FILTERS if group in (*LISTS, "active", "archived") else ""}
 <div class=split><div class=list><div id=results>{groups}</div><p id=no-results class=empty hidden>No matches. <button class=alt id=clear>Clear filters</button></p></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>

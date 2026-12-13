@@ -172,6 +172,15 @@ class Pages(unittest.TestCase):
         self.assertIn("Uncommitted · <code>a.py", check(self, web.session_page(SAMPLE[4])))
         self.assertIn("Subagents (1)", check(self, web.session_page(SAMPLE[0])))
 
+    def test_activity_and_usage_respect_project_scope(self):
+        page = self.tab("usage")
+        self.assertIn("2,500,000 tokens today", page)
+        self.assertIn("2,000,000 cached", page)
+        self.assertNotIn("2,500,000", self.tab("usage", "/nowhere/web"))
+        page = self.tab("activity", "/nowhere/web")
+        self.assertIn("other project one", page)
+        self.assertNotIn("busy one", page)
+
     def test_chat_page(self):
         page = check(self, web.session_page(state._snapshot[0]))
         self.assertIn("<b>Done.</b>", page)
