@@ -1,6 +1,7 @@
 """The pages: chat lists, pull requests and one chat's history, and the HTTP handler that serves them."""
 import html
 import json
+import secrets
 import memc
 import re
 import shlex
@@ -830,6 +831,9 @@ def session_page(s, open_turns=3, parent=None, agent=None):
     return page(title, body)
 
 
+MEMORY_ACCESS = secrets.token_hex(32)
+
+
 class Handler(BaseHTTPRequestHandler):
     def _send(self, status, body, ctype="text/html; charset=utf-8", headers=()):
         data = body.encode()
@@ -886,12 +890,20 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
         fields = parse_qs(self.rfile.read(min(length, 8192)).decode())
-        if self.path in ("/integration", "/memory/open"):
+        if self.path in ("/integration", "/memory/open", "/memory/connect"):
             if origin != "http://" + self.headers.get("Host", "") or self.headers.get("X-Agent-Sessions") != "1":
                 return self._send(403, "forbidden", "text/plain")
+            private = [("Cache-Control", "no-store")]
+            if self.path == "/memory/connect":
+                if not memc.redeem(fields.get("ticket", [""])[0]):
+                    return self._send(403, "forbidden", "text/plain", private)
+                return self._send(200, json.dumps({"access": MEMORY_ACCESS}), "application/json", private)
+            access = self.headers.get("X-Memory-Access", "")
+            if not secrets.compare_digest(access.encode(), MEMORY_ACCESS.encode()):
+                return self._send(403, "locked" if memc.projects() else "unavailable", "text/plain", private)
             data = (memc.projects() if self.path == "/integration" else
                     {"opened": memc.open_target(fields.get("key", [""])[0])})
-            return self._send(200, json.dumps(data), "application/json", [("Cache-Control", "no-store")])
+            return self._send(200, json.dumps(data), "application/json", private)
         if self.path in ("/settings", "/settings/test/mac", "/settings/test/phone"):  # one form: this Mac and the phone
             save_mac_settings(fields)
             error = save_phone_settings(fields) or save_startup_settings(fields)

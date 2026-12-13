@@ -155,3 +155,15 @@ def open_target(key):
         return exchange(path, open=key).get("opened") is True
     except (OSError, ValueError, RecursionError):
         return False
+
+def redeem(ticket):
+    """Only a MemConstruct socket owned by this account can accept a browser ticket."""
+    if len(ticket) != 64:
+        return False
+    for path in endpoints():
+        try:
+            if exchange(path, redeem=ticket).get("accepted") is True:
+                return True
+        except (ValueError, OSError, RecursionError):
+            continue
+    return False

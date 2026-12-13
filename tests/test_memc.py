@@ -78,7 +78,7 @@ class ConnectionTests(unittest.TestCase):
             try:
                 local = "http://127.0.0.1:" + str(web.PORT)
                 with patch.object(memc, "open_target", return_value=True) as launch:
-                    for origin, flag, expected in [(local, "0", 403), ("http://example.org", "1", 403), (local, "1", 200)]:
+                    for origin, flag, expected in [(local, "0", 403), ("http://example.org", "1", 403), (local, "1", 403)]:
                         client = HTTPConnection("127.0.0.1", web.PORT, timeout=3)
                         client.request("POST", "/memory/open", "key=example",
                                        {"Origin": origin, "X-Agent-Sessions": flag})
@@ -86,6 +86,27 @@ class ConnectionTests(unittest.TestCase):
                         self.assertEqual(response.status, expected)
                         response.read()
                         client.close()
+                    launch.assert_not_called()
+                    def post(path, credential="", body=""):
+                        client = HTTPConnection("127.0.0.1", web.PORT, timeout=3)
+                        client.request("POST", path, body, {"Origin":local, "X-Agent-Sessions":"1",
+                                                         "X-Memory-Access":credential})
+                        response = client.getresponse()
+                        data = response.read()
+                        client.close()
+                        return response.status, data
+                    with patch.object(memc, "projects", return_value={"sample":"private"}):
+                        status, data = post("/integration","wrong")
+                        self.assertEqual(status,403)
+                        self.assertNotIn(b"private",data)
+                        with patch.object(memc, "redeem", side_effect=[False, True]):
+                            self.assertEqual(post("/memory/connect",body="ticket=wrong")[0],403)
+                            status, data = post("/memory/connect",body="ticket=valid")
+                        self.assertEqual(status,200)
+                        import json
+                        access = json.loads(data)["access"]
+                        self.assertIn(b"private",post("/integration",access)[1])
+                        self.assertEqual(post("/memory/open",access,"key=example")[0],200)
                     launch.assert_called_once_with("example")
             finally:
                 server.shutdown()

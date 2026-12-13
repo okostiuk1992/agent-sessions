@@ -70,6 +70,10 @@ See `CLAUDE.md`: where each harness keeps its data, the module layout, and the r
 ## Review a session with MemConstruct
 
 Start `memc ui` under the same local account. The connection is optional.
+In MemConstruct, open **Overview** and select **Connect Agent Sessions**.
+The new tab redeems a single-use ticket through the private socket. The ticket expires after 60 seconds.
+Open a new connection after you close that tab or restart Agent Sessions.
+Opening a chat from MemConstruct also authorizes the new tab. Direct visits still work without memory access.
 **Overview** shows project review queues. **Usage** shows tokens and task verdicts for linked chats.
 Select a session to see counts for delivered, created, verified and pending memories.
 The apps match Git worktrees by their common directory. A task link requires a matching agent and recorded session ID.

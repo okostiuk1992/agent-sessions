@@ -1,5 +1,7 @@
 (() => {
   let projects = {};
+  let access = stored(sessionStorage, "memory-access", "");
+  let locked = false;
   const painted = new WeakMap();
   const element = (tag, text, cls = "") => {
     const node = document.createElement(tag);
@@ -8,8 +10,13 @@
     return node;
   };
   async function request(path, fields = {}) {
-    const result = await fetch(path, { method: "POST", headers: { "X-Agent-Sessions": "1" },
+    const result = await fetch(path, { method: "POST", headers: { "X-Agent-Sessions": "1", "X-Memory-Access": access },
       body: new URLSearchParams(fields) });
+    if (path === "/integration") {
+      const wasLocked = locked;
+      locked = result.status === 403 && await result.text() === "locked";
+      if (locked !== wasLocked) projects = {};
+    }
     if (!result.ok) throw new Error("Disconnected");
     return result.json();
   }
@@ -126,7 +133,10 @@
       painted.set(slot, projects);
       const key = slot.dataset.memory;
       let nodes;
-      if (key === "usage") nodes = usage();
+      if (locked && key === "overview") {
+        nodes = [element("strong", "MemConstruct"),
+          element("span", "Open Overview in MemConstruct and select Connect Agent Sessions to view memory in a new tab.", "muted")];
+      } else if (key === "usage") nodes = usage();
       else if (key === "overview") nodes = attention();
       else {
         const matches = Object.values(projects).filter(p => Object.hasOwn(p.sessions, key));
@@ -146,6 +156,19 @@
     if (changes.some(change => [...change.addedNodes].some(node =>
       node.nodeType === 1 && (node.matches("[data-memory]") || node.querySelector("[data-memory]"))))) render();
   }).observe(document.querySelector("main"), { childList: true, subtree: true });
-  refresh();
-  setInterval(refresh, 12000);
+  async function connect() {
+    const ticket = new URLSearchParams(location.hash.slice(1)).get("memc");
+    if (ticket) {
+      history.replaceState(null, "", location.pathname + location.search);
+      const grant = await request("/memory/connect", { ticket }).catch(() => null);
+      if (grant) {
+        access = grant.access;
+        try { sessionStorage.setItem("memory-access", JSON.stringify(access)); }
+        catch { /* The current page can use the grant without browser storage. */ }
+      }
+    }
+    await refresh();
+    setInterval(refresh, 12000);
+  }
+  connect();
 })();
