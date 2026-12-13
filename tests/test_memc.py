@@ -133,7 +133,7 @@ class ConnectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             log = Path(root)/"chat.jsonl"
             log.write_text("\n".join(json.dumps(dict(type="user",cwd=folder,
-                                message={"content":"sample"})) for folder in ({"invalid":1},["invalid"],"/first","/second",["trailing"])))
+                                message={"content":"sample"})) for folder in ({"invalid":1},["invalid"],".","/first","/second",["trailing"],"relative")))
             chat = parse_claude(str(log))
         chat.update(status="waiting", agents=[])
         self.assertEqual(chat["cwd"],"/second")

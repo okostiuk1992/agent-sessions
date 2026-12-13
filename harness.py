@@ -175,7 +175,7 @@ def parse_claude(path, sidechain=False):
         except ValueError:
             continue
         cwd = d.get("cwd")
-        if isinstance(cwd, str) and cwd and "\0" not in cwd:
+        if isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd:
             s["cwd"] = cwd
             if sidechain or not d.get("isSidechain"):
                 s.setdefault("launch_cwd", cwd)
