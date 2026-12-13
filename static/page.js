@@ -871,6 +871,8 @@ function setupReviewQueue() {
   const link = row => row.querySelector('.latest');
   const selected = () => rows().find(row => !preview.hidden && link(row).href === full.href);
   let done = 0, last = null, expanded = false;
+  // Decided once: a queue that crosses three sessions must not move the rows under the pointer.
+  const short = new Set(rows().map(row => row.dataset.session)).size < 4;
 
   function sync() {
     const total = new Set(rows().map(row => row.dataset.session)).size;
@@ -883,7 +885,7 @@ function setupReviewQueue() {
     bulk.hidden = count < 2;
     bulk.textContent = 'Mark all reviewed ('+count+')';
     undo.hidden = !last;
-    toggle.hidden = total > 3 || activeFilters();
+    toggle.hidden = !short || activeFilters();
     filters.hidden = !toggle.hidden && !expanded;
     toggle.setAttribute('aria-expanded', String(!filters.hidden));
     toggle.textContent = filters.hidden ? 'Search and filters' : 'Hide filters';
