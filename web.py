@@ -236,7 +236,7 @@ def _overlap_details(s, paths):
 
 
 def review_actions(changes):
-    label = "Review changes" if changes else "Review session"
+    label = "View changed files" if changes else "View session"
     return (f"<div class=review-actions><button data-review=preview>{label}</button>"
             "<button class=alt data-review=reviewed aria-keyshortcuts='Shift+R'>Mark reviewed</button>"
             "<button class=alt data-review=later aria-keyshortcuts='Shift+L'>Review later</button></div>")

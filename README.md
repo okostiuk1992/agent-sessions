@@ -63,7 +63,7 @@ Use the menu beside a name to rename, update, or delete a view. Select **Reset**
 Select a prompt to inspect its messages, subagents, and Git changes.
 Use **Full transcript** to open the session page. Press Escape to close the preview.
 **Open** resumes the session in its app. The **More actions** menu includes **Terminal**.
-In **Ready for review**, select **Review changes** to see the files the agent edited since your last message.
+In **Ready for review**, select **View changed files** to see the files the agent edited since your last message.
 Use J and K to select a session. Press Shift+R to mark it reviewed. Press Shift+L to review it later.
 **Mark all reviewed** applies to visible sessions in expanded groups. **Undo** reverses the last queue action until you leave the page or the session changes.
 

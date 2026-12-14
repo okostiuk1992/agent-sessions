@@ -93,7 +93,7 @@ class Pages(unittest.TestCase):
         self.assertIn(">Repair the invoice export</a>", card)
         self.assertIn("Conversation context", card)
         self.assertIn("do it", card)
-        self.assertIn("Review changes", card)
+        self.assertIn("View changed files", card)
         self.assertIn("new&amp;file.py", card)
         self.assertNotIn("old.py", card)
         self.assertNotIn("Ready for review", card)

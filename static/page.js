@@ -731,7 +731,7 @@ function movePreview(step) {
   const urls = [...new Set([...results.querySelectorAll('[data-session]:not([hidden]) .latest')].filter(visibleSession).map(a=>a.href))];
   const index = urls.indexOf(full.href);
   if (index < 0) return;
-  loadPreview(urls[(index+step+urls.length)%urls.length]);
+  loadPreview(urls[(index+step+urls.length)%urls.length],false,conversation.querySelector('[data-pane]')?.dataset.pane);
 }
 byId('previous').onclick=()=>movePreview(-1);
 byId('next').onclick=()=>movePreview(1);
