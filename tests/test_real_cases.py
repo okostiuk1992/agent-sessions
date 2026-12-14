@@ -188,6 +188,11 @@ class RealCases(unittest.TestCase):
         self.assertEqual(self.status("claude:claude-side"), ("active", ""))
         self.assertEqual((self.chats["claude:claude-parent"]["status"], self.chats["claude:claude-parent"]["children"]), ("idle", 1))
 
+    def test_desktop_summary_waits_until_you_open_the_chat(self):
+        # The app judges "blocked" from the turn's text and keeps it after you settle the matter in another chat.
+        self.assertEqual(self.status("claude:claude-blocked"), ("waiting", "your word on committing"))
+        self.assertEqual(self.status("claude:claude-blocked-opened"), ("idle", ""))
+
     # Antigravity
     def test_antigravity_command_waiting_for_approval(self):
         self.assertEqual(self.status("agy:agy-approval"), ("waiting", "Waiting for your approval"))

@@ -1,0 +1,2 @@
+{"type": "user", "timestamp": "@-400@", "cwd": "/work/app", "message": {"role": "user", "content": "Add the report column"}}
+{"type": "assistant", "timestamp": "@-300@", "cwd": "/work/app", "message": {"id": "m-blocked-opened", "model": "claude-test", "stop_reason": "end_turn", "content": [{"type": "text", "text": "The column is added. Nothing is committed yet."}], "usage": {"input_tokens": 10, "cache_read_input_tokens": 0, "output_tokens": 9}}, "uuid": "last-blocked-opened"}

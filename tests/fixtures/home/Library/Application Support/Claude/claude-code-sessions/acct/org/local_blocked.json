@@ -1,0 +1,1 @@
+{"sessionId": "local_blocked", "cliSessionId": "claude-blocked", "lastAssistantUuid": "last-blocked", "postTurnSummaryFor": "last-blocked", "postTurnSummary": {"status_category": "blocked", "status_detail": "column uncommitted", "needs_action": "your word on committing"}, "lastActivityAt": 2000, "lastFocusedAt": 1000, "isArchived": false}

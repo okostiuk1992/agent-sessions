@@ -243,7 +243,9 @@ def desktop_waiting(record):
     if record.get("postTurnSummaryFor") != record.get("lastAssistantUuid"):
         return ""
     # "review_ready" only means the work is done; it needs no input, so it does not count.
-    if summary.get("status_category") == "blocked":
+    # "blocked" is the app's own reading of the turn, which nothing clears when you settle it elsewhere: opening the chat does.
+    opened = (record.get("lastFocusedAt") or 0) > (record.get("lastActivityAt") or 0)
+    if summary.get("status_category") == "blocked" and not opened:
         return summary.get("needs_action") or "Blocked on you"
     return ""
 
