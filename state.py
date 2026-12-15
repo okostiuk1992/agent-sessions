@@ -478,8 +478,9 @@ def waiting_reason(s, now, record=None):
 
 
 # A finished turn that asks you something: a request to confirm or decide, or a sentence ending in "?".
+# "Let me know if you have any questions / need anything else" only signs off.
 CONFIRM = re.compile(r"\b(please confirm|confirm (?:the|that|which|whether|if)|need your (?:confirmation|approval|go-ahead|decision|answer)"
-                     r"|should I|shall I|do you want|would you like|want me to|let me know (?:if|whether|which))\b", re.I)
+                     r"|should I|shall I|do you want|would you like|want me to|let me know (?:whether|which|if(?! (?:any|there|you (?:encounter|run into|hit|need|have (?:any|more|other|further|questions))))))\b", re.I)
 
 
 # A request to do something: sign in, approve, attach, run…; "please note/see/refer/find" only point at text.

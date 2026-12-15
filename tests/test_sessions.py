@@ -79,6 +79,10 @@ class ClaudeTranscript(unittest.TestCase):
         sign_in = "Claude requires sign-in to view the artifact. Please sign in in the browser tab I opened and return control."
         self.assertEqual(state.asks(sign_in)[0], "Needs you to act")
         self.assertEqual(state.asks("Added the notes.\n\nPlease note the tag moved."), ("", ""))
+        for sign_off in ("you encounter any issues or need anything else", "you have any questions", "you need anything else", "anything is unclear", "there are any problems"):
+            self.assertEqual(state.asks(f"Done.\n\nLet me know if {sign_off}."), ("", ""))
+        for question in ("if you want the shorter version", "if you have a preference", "whether to merge it", "which one to keep"):
+            self.assertEqual(state.asks(f"Done.\n\nLet me know {question}.")[0], "Asked you a question")
 
     def test_last_line_question(self):
         s = harness.parse_claude(transcript([

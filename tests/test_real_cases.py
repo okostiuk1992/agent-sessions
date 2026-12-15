@@ -138,6 +138,9 @@ class RealCases(unittest.TestCase):
     def test_codex_advice_is_not_a_request(self):
         self.assertEqual(self.status("codex:codex-advice"), ("idle", ""))
 
+    def test_codex_drafted_message_sign_off_is_not_a_question(self):
+        self.assertEqual(self.status("codex:codex-draft-message"), ("idle", ""))
+
     def test_codex_sub_agent_under_its_chat_from_its_task(self):
         self.assertEqual(self.agents("codex:codex-parent"), [("Kant · reviewer", "required copy review", True)])
         child = self.chats["codex:codex-parent"]["agents"][0]["session"]
