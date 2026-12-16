@@ -717,6 +717,13 @@ class Notices(unittest.TestCase):
         self.assertFalse(alerts._quiet(night, datetime(2026, 1, 1, 8, 0)))
         self.assertFalse(alerts._quiet({}, datetime(2026, 1, 1, 3, 0)))
 
+    def test_antigravity_opens_by_its_link(self):
+        from unittest import mock
+        with mock.patch.object(state.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            self.assertTrue(state.open_in_app({"tool": "agy", "id": "a", "cwd": TMP.name}))
+        run.assert_called_once_with(["open", "antigravity://show"])  # "open -a" stays behind a full-screen browser
+
 
 if __name__ == "__main__":
     unittest.main()

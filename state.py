@@ -536,9 +536,10 @@ def open_in_app(s):
         return subprocess.run(["open", url]).returncode == 0
     if s["tool"] == "codex":
         return subprocess.run(["open", f"codex://threads/{quote(s['id'])}"]).returncode == 0
-    # Antigravity has no link to one conversation: open its app on the chat's folder.
-    folder = [s["cwd"]] if s["cwd"] and os.path.isdir(s["cwd"]) else []
-    return subprocess.run(["open", "-a", "Antigravity", *folder]).returncode == 0
+    # Antigravity has no link to one conversation. "open -a" makes it active but leaves a full-screen
+    # browser in view; any link of its own shows its window. "show" is not a page it knows, so it keeps
+    # the view you left ("open" would replace it with a new chat).
+    return subprocess.run(["open", "antigravity://show"]).returncode == 0
 
 
 def find(tool, sid):
