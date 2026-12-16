@@ -486,12 +486,24 @@ CONFIRM = re.compile(r"\b(please confirm|confirm (?:the|that|which|whether|if)|n
 # A request to do something: sign in, approve, attach, run…; "please note/see/refer/find" only point at text.
 ACT = re.compile(r"\bplease (?!note\b|see\b|refer\b|find\b)[a-z]+|\breturn control\b|\bwaiting for (?:you|your)\b|\bonce you(?:'ve| have)?\b", re.I)
 
+# A message drafted for someone else: from a greeting with a name ("Hi @Sam!", "Hi team") to its sign-off, or to the end without one.
+GREETING = re.compile(r"\W*(?:[Hh]i|[Hh]ello|[Hh]ey|[Dd]ear) (?:@?[A-Z]|@|team\b|all\b|everyone\b|folks\b)")
+SIGN_OFF = re.compile(r"\b(?:thanks|thank you|regards|best|cheers)[^\w\n]*(?:\n.*)?$", re.I)
+
+
+def _drop_draft(paragraphs):
+    start = next((i for i, p in enumerate(paragraphs) if GREETING.match(p)), None)
+    if start is None:
+        return paragraphs
+    end = next((i for i, p in enumerate(paragraphs) if i >= start and SIGN_OFF.search(p)), len(paragraphs))
+    return paragraphs[:start] + paragraphs[end + 1:]
+
 
 def asks(text):
     """(reason, paragraph) when a final message asks you something, else ("", "").
     Agents put the question first or last, so only those paragraphs count;
-    code blocks are left out."""
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", re.sub(r"```.*?```", "", text, flags=re.S)) if p.strip()]
+    code blocks and messages drafted for someone else are left out."""
+    paragraphs = _drop_draft([p.strip() for p in re.split(r"\n\s*\n", re.sub(r"```.*?```", "", text, flags=re.S)) if p.strip()])
     for p in paragraphs[:1] + paragraphs[-1:]:
         if CONFIRM.search(p):
             return ("Asks you to confirm" if "confirm" in p.lower() else "Asked you a question"), p

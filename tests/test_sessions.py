@@ -83,6 +83,11 @@ class ClaudeTranscript(unittest.TestCase):
             self.assertEqual(state.asks(f"Done.\n\nLet me know if {sign_off}."), ("", ""))
         for question in ("if you want the shorter version", "if you have a preference", "whether to merge it", "which one to keep"):
             self.assertEqual(state.asks(f"Done.\n\nLet me know {question}.")[0], "Asked you a question")
+        draft = "Hi @Sam! Version 2 is live, so please ask everyone to update.\n\nCould you check the forms?\n\nThanks!"
+        for text in (draft, f"Here is the message:\n\n{draft}", "Hi team, please update.\n\nDoes it work for you?"):
+            self.assertEqual(state.asks(text), ("", ""))  # written for someone else
+        self.assertEqual(state.asks(f"{draft}\n\nWant me to send it?")[1], "Want me to send it?")
+        self.assertEqual(state.asks("Hi! Which repository should I use?")[0], "Asked you a question")
 
     def test_last_line_question(self):
         s = harness.parse_claude(transcript([
