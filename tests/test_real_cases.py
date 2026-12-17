@@ -158,6 +158,10 @@ class RealCases(unittest.TestCase):
     def test_claude_wrap_up_question_waits(self):
         self.assertEqual(self.status("claude:claude-wrapup"), ("waiting", "Push it to main?"))
 
+    def test_claude_reply_sent_while_the_agent_works_answers_the_question(self):
+        self.assertEqual(self.status("claude:claude-queued"), ("active", ""))
+        self.assertEqual(self.chats["claude:claude-queued"]["prompt"], "Yes, ship it")
+
     def test_claude_prompt_after_an_app_reminder_answers_the_question(self):
         self.assertEqual(self.status("claude:claude-fork"), ("idle", ""))
         self.assertIn("how to add DNS", [text for role, text, _ in self.chats["claude:claude-fork"]["messages"] if role == "user"])

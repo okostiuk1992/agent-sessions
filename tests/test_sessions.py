@@ -68,6 +68,15 @@ class ClaudeTranscript(unittest.TestCase):
         s = harness.parse_claude(transcript(lines + [claude("user", "yes")]))
         self.assertEqual(state.waiting_reason(s, time.time()), "")
 
+    def test_queued_notification_ends_the_background_command_and_answers_nothing(self):
+        lines = [claude("user", "Go"), claude("assistant", [tool_use("Bash", command="make test", run_in_background=True)], "tool_use"),
+                 claude("user", tool_result()), claude("assistant", [tool_use("mcp__ccd_turn__wrap_up", "t2", ask="Push it?")], "tool_use")]
+        self.assertIn("t1", harness.parse_claude(transcript(lines))["background"])
+        queued = {"type": "attachment", "timestamp": "2026-12-10T10:01:00Z", "attachment": {
+            "type": "queued_command", "prompt": "<task-notification>\n<tool-use-id>t1</tool-use-id>\n</task-notification>"}}
+        s = harness.parse_claude(transcript(lines + [queued]))
+        self.assertEqual((s["background"], s["ask"]), ({}, "Push it?"))
+
     def test_request_in_first_or_last_paragraph(self):
         confirm = "Please confirm **`v26.12.4`** for the rollout. I checked the tags.\n\n### Draft\n\n- one\n- two\n\n[Changes](https://x)"
         self.assertEqual(state.asks(confirm)[0], "Asks you to confirm")

@@ -175,6 +175,10 @@ def parse_claude(path, sidechain=False):
             d = json.loads(line)
         except ValueError:
             continue
+        queued = d.get("attachment")
+        if d.get("type") == "attachment" and isinstance(queued, dict) and queued.get("type") == "queued_command":
+            # What reached the agent while it worked (your prompt, a task notification) has no "user" line of its own.
+            d = {**d, "type": "user", "isMeta": queued.get("isMeta"), "message": {"content": queued.get("prompt")}}
         result = d.get("toolUseResult")
         cwd = d.get("cwd")
         if isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd:
