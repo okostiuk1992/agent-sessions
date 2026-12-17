@@ -383,9 +383,11 @@ final class Tray: NSObject, NSApplicationDelegate, UNUserNotificationCenterDeleg
 
     @objc func startPage() {
         // The same start the sessions-start script does; the next poll shows whether it came up.
+        // Opened from Finder, the app has only the system PATH: an old python3 and no gh. Your login shell sets yours.
         let page = Process()
-        page.executableURL = URL(fileURLWithPath: "/bin/sh")
-        page.arguments = ["-c", "\"$HOME/.local/bin/sessions-start\""]
+        page.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh")
+        page.arguments = ["-lic", "\"$HOME/.local/bin/sessions-start\""]
+        page.standardInput = FileHandle.nullDevice
         try? page.run()
     }
 }
