@@ -349,10 +349,11 @@ document.addEventListener('keydown', event => {
 });
 
 function tick() {
-  for (const el of results.querySelectorAll('.since,[data-time]')) {
+  for (const el of document.querySelectorAll('#results .since,#results [data-time],#pr-refresh time')) {
     const mins = Math.floor((Date.now()/1000 - Number(el.dataset.t || el.dataset.time))/60);
     const age = mins < 1 ? 'Just now' : mins < 60 ? mins+' min' : Math.floor(mins/60)+' h '+(mins%60)+' min';
-    el.textContent = el.classList.contains('since') ? ' · '+age : age;
+    if (el.closest('#pr-refresh')) el.textContent = mins < 1 ? 'Updated just now' : 'Updated '+age+' ago';
+    else el.textContent = el.classList.contains('since') ? ' · '+age : age;
   }
 }
 tick();
@@ -381,6 +382,15 @@ function updateList(page) {
     const target = byId(id), incoming = page.getElementById(id);
     if (id === 'links') target.dataset.available = incoming.dataset.available;
     if (!target.isEqualNode(incoming)) target.replaceChildren(...incoming.childNodes);
+  }
+  if (group === 'prs') {
+    for (const selector of ['.page-heading h1','#pr-refresh']) {
+      const current = document.querySelector(selector), next = page.querySelector(selector);
+      if (!current.isEqualNode(next)) current.replaceWith(next);
+    }
+  }
+  if (!focused.isConnected && focused.matches('#refresh-prs,#retry-github')) {
+    byId(focused.id)?.focus({preventScroll:true});
   }
   const picker = page.getElementById('proj');
   if (picker.value !== proj.value) { location.reload(); return; }
@@ -439,6 +449,23 @@ async function refresh() {
   } finally { updating = false; }
 }
 setInterval(refresh, 2000);
+
+byId('workspace').addEventListener('click', async event => {
+  const button = event.target.closest('#retry-github,#refresh-prs');
+  if (!button || button.hasAttribute('aria-disabled')) return;
+  button.setAttribute('aria-disabled', 'true');
+  const retry = button.id === 'retry-github';
+  button.textContent = retry ? 'Retrying…' : 'Refreshing…';
+  try {
+    const response = await fetch('/'+button.id, {method:'POST'});
+    if (!response.ok) throw Error('HTTP '+response.status);
+    tabs.dataset.version = '';
+    await refresh();
+  } catch {
+    button.removeAttribute('aria-disabled');
+    button.textContent = retry ? 'Request failed. Retry now' : 'Request failed. Refresh';
+  }
+});
 
 const preview = byId('preview'), full = byId('full'), conversation = byId('conversation');
 let requestId = 0;

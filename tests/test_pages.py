@@ -215,6 +215,58 @@ class Pages(unittest.TestCase):
         self.assertIn("Cannot read Antigravity since", page)
         self.assertNotIn("Cannot read Codex", page)
 
+    def test_github_retry_button(self):
+        from unittest.mock import patch
+        import threading
+
+        with patch.object(state, "_health", {}), patch.object(state, "github_retry", threading.Event()):
+            state._health["Codex"] = ("error", NOW - 120)
+            self.assertNotIn("id=retry-github>Retry now", self.tab("active"))
+            state._health["GitHub"] = ("login failed", NOW - 120)
+            self.assertIn("id=retry-github>Retry now", self.tab("active"))
+            before = state.version()
+            handler = web.Handler.__new__(web.Handler)
+            host = f"localhost:{web.PORT}"
+            handler.headers = {"Host": host, "Origin": "http://" + host}
+            handler.path = "/retry-github"
+            with patch.object(handler, "_send") as send:
+                handler.do_POST()
+                self.assertEqual(send.call_args.args[0], 202)
+            self.assertNotEqual(before, state.version())
+            self.assertIn("aria-disabled=true>Retrying…", self.tab("active"))
+            state.github_retry.clear()
+            state._health["GitHub"] = ("search failed", NOW - 120)
+            self.assertNotEqual(before, state.version())
+
+    def test_pr_refresh_without_warning(self):
+        import threading
+        from unittest.mock import patch
+
+        with (patch.object(state, "_health", {}), patch.object(state, "github_retry", threading.Event()),
+              patch.object(state, "prs_refreshed_at", None), patch.object(state, "prs_refresh_failed", False)):
+            self.assertNotIn("id=refresh-prs", self.tab("active"))
+            self.assertIn("id=refresh-prs>Refresh", self.tab("prs"))
+            before = state.version()
+            state.prs_refreshed_at = NOW
+            self.assertNotEqual(before, state.version())
+            self.assertIn(f"data-time='{NOW}'", self.tab("prs"))
+            handler = web.Handler.__new__(web.Handler)
+            host = f"localhost:{web.PORT}"
+            handler.headers = {"Host": host, "Origin": "http://" + host}
+            handler.path = "/refresh-prs"
+            with patch.object(handler, "_send") as send:
+                handler.do_POST()
+                self.assertEqual(send.call_args.args[0], 202)
+            self.assertIn("aria-disabled=true>Refreshing…", self.tab("prs"))
+            state.github_retry.clear()
+            state.prs_refresh_failed = True
+            self.assertIn("Refresh incomplete.", self.tab("prs"))
+            self.assertIn("Refresh incomplete.", self.tab("failed"))
+            for result in (None, []):
+                state._open_prs = result
+                for group in ("prs", "failed"):
+                    self.assertIn("The pull request list is incomplete.", self.tab(group))
+
     def test_today_tab_per_project(self):
         state._prs_today = [{"repo": "org/elsewhere", "number": 9, "title": "Merged <fix>", "url": "https://github.com/org/elsewhere/pull/9",
                              "opened": True, "merged": True}]

@@ -429,7 +429,22 @@ def _group(title, sessions, key, projects_of=None, heading=True):
 PR_REVIEW = {"APPROVED": "approved", "CHANGES_REQUESTED": "changes requested", "REVIEW_REQUIRED": "review required"}
 
 
+def _pr_refresh():
+    stamp = state.prs_refreshed_at
+    status = ""
+    if stamp is not None:
+        when = datetime.fromtimestamp(stamp)
+        status = f"<time class=muted data-time='{stamp}' title='{when:%Y-%m-%d %H:%M:%S}'>Updated at {when:%H:%M:%S}</time>"
+    if state.github_retry.is_set():
+        button = "<button class=alt id=refresh-prs aria-disabled=true>Refreshing…</button>"
+    else:
+        button = "<button class=alt id=refresh-prs>Refresh</button>"
+    return f"<div id=pr-refresh>{status}{button}</div>"
+
+
 def _pr_table(prs):
+    if not prs and state.prs_refresh_failed:
+        return "<p class=muted>The pull request list is incomplete.</p>"
     if prs is None:
         return "<p class=muted>Looking up pull requests on GitHub… this page refreshes on its own.</p>"
     if not prs:
@@ -445,17 +460,18 @@ def _pr_table(prs):
         chat_time = f"<div><span>chat</span> {_local_time(chats[0]['updated'], '%m-%d %H:%M')}</div>" if chats else ""
         search = html.escape(" ".join([pr["title"], pr["repo"], pr["branch"], *(c["prompt"] for c in chats)]).lower(), quote=True)
         draft = " <span class=tag>draft</span>" if pr["draft"] else ""
-        state = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
-        state += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
+        badges = f"<span class='tag c-{pr['checks']}'>checks {pr['checks']}</span> " if pr["checks"] else ""
+        badges += f"<span class='tag r-{pr['review']}'>{PR_REVIEW[pr['review']]}</span> " if pr["review"] in PR_REVIEW else ""
         facets = " ".join(key for key, match in (("draft", pr["draft"]), ("failing", pr["checks"] == "failing"),
                           ("changes", pr["review"] == "CHANGES_REQUESTED"), ("approved", pr["review"] == "APPROVED")) if match)
         row = (f"<tr data-search='{search}' data-facets='{facets}'><td class=title><a href='{html.escape(pr['url'])}' target=_blank>{html.escape(pr['title'])}</a>{draft}"
-               f"<div class=muted>{state}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
+               f"<div class=muted>{badges}#{pr['number']} · {html.escape(pr['branch'])} · {html.escape(pr['author'])}</div></td>"
                f"<td>{links}</td><td class='muted times'>{chat_time}"
                f"<div><span>PR</span> {_local_time(pr['updated'], '%m-%d %H:%M')}</div></td></tr>")
         groups.setdefault(pr["repo"], []).append(row)
     head = "<thead><tr><th>Pull request</th><th>Chats</th><th>Last chat · PR updated</th></tr></thead>"
-    return "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
+    warning = "<p class=muted role=status>Refresh incomplete. Some pull requests may be missing or out of date.</p>" if state.prs_refresh_failed else ""
+    return warning + "".join(_project_section("prs", p, len(rows), f"<table class=prs>{head}<tbody>{''.join(rows)}</tbody></table>")
                    for p, rows in groups.items())
 
 
@@ -878,6 +894,7 @@ def git_filter(group):
 
 
 def index_page(group, project="", qs=None):
+    page_version = version()
     everything = snapshot()
     all_projects = rank_projects(everything)
     _labels.update(project_labels(all_projects))
@@ -922,7 +939,7 @@ def index_page(group, project="", qs=None):
     elif group == "activity":
         groups = activity_html(sessions)
     elif group == "failed":
-        groups = _pr_table(failed) if failed != [] else "<p class=muted>No open pull requests have failed checks.</p>"
+        groups = _pr_table(failed) if failed != [] or state.prs_refresh_failed else "<p class=muted>No open pull requests have failed checks.</p>"
     elif group == "work":
         groups = work_groups(sessions, project, prs) or f"<p class=muted>{LISTS[group][-1]}</p>"
     elif group == "overlap":
@@ -948,7 +965,7 @@ def index_page(group, project="", qs=None):
     # An empty tab shows one centred message, and the CSS hides its filters (#results>.empty).
     bare = group != "settings" and (not groups or (groups.startswith("<p class=muted>") and "<details" not in groups))
     # Nothing here under a project filter: say so, with a way back to every project.
-    if bare and project and not (group in ("prs", "failed") and prs is None):
+    if bare and project and not (group in ("prs", "failed") and (prs is None or state.prs_refresh_failed)):
         groups = (f"<p class=empty>No {EMPTY_FILTERED[group]} for {project_html(project, parent=False)}."
                   f" <a href=# data-reset>Show all projects</a></p>")
     elif bare:
@@ -967,8 +984,11 @@ def index_page(group, project="", qs=None):
     usage = " · ".join(f"{name} {_count(n)}" for name, n in today.items() if n)
     usage = f"<span class=usage title='Tokens used today, sub-agents included'>{usage} tokens today</span>" if usage else ""
     # A source the page cannot read: say so, rather than silently showing less.
+    retry = ('<button class=alt id=retry-github aria-disabled=true>Retrying…</button>' if state.github_retry.is_set() else
+             '<button class=alt id=retry-github>Retry now</button>')
     health = "".join(f"<div class=health title='{html.escape(text, quote=True)}'>⚠ Cannot read {html.escape(source)} since "
-                     f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}</div>" for source, (text, since) in health_problems().items())
+                     f"{datetime.fromtimestamp(since):%H:%M}: {html.escape(text[:140])}"
+                     f"{' ' + retry if source == 'GitHub' else ''}</div>" for source, (text, since) in health_problems().items())
     placeholder = {"activity": "Search activity", "prs": "Search repositories, branches or titles", "failed": "Search pull requests",
                    "worktrees": "Search branches and paths"}.get(group, "Search prompts, projects, models")
     queue = group in (*LISTS, "active", "archived")
@@ -991,12 +1011,13 @@ Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></detail
              if group in ("prs", "worktrees", "today") and isinstance(n, int) else "")
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
 <button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
-<div class=workspace><nav class=tabs aria-label="Navigation" data-version='{version()}'>
+<div class=workspace><nav class=tabs aria-label="Navigation" data-version='{page_version}'>
 <button id=menu aria-controls=links aria-label="Toggle navigation">{icon("menu")}</button><div id=links data-available='{available}'>{nav}</div></nav>
 <div id=nav-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Sidebar width"
  aria-controls=links aria-valuemin=190 aria-valuemax=320 aria-valuenow=222></div>
-<section id=workspace data-group="{group}"><div id=health>{health}</div>
+<section id=workspace data-group="{group}"><div id=health aria-live=polite>{health}</div>
 <div class=page-heading><h1>{"All sessions" if group == "all" else heading}{'<span id=matches-count role=status></span>' if queue else tally}</h1>
+{_pr_refresh() if group == "prs" else ""}
 {'<button class=alt id=toggle-filters aria-controls=filters hidden>Search and filters</button>' if review_tools else ""}
 {sort}{COLLAPSE[0]}
 {f'<p class=muted>{html.escape(description)}</p>' if description else ""}
@@ -1240,6 +1261,9 @@ class Handler(BaseHTTPRequestHandler):
         if origin not in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"):
             return self._send(403, "forbidden", "text/plain")
         length = int(self.headers.get("Content-Length", 0))
+        if self.path in ("/retry-github", "/refresh-prs"):
+            state.github_retry.set()
+            return self._send(202, "", "text/plain")
         if self.path == "/review-batch":
             if not 0 < length <= 262144:
                 return self._send(400, "Invalid review size.", "text/plain")

@@ -17,7 +17,7 @@ from urllib.parse import quote
 from common import FAILED, PROBLEMS, READ, HARNESSES, HOME, _cache, _cached, _epoch, _iso, _read_json
 from harness import QUESTION_TOOLS, _last_paragraph, _title, antigravity_sessions, claude_agents, claude_desktop_id, desktop_records, parse_claude, parse_codex
 from repos import GIT_FAILURES, GIT_TTL, commits_today, github_repos, main_repo, repo_state, worktrees
-from github import my_logins, my_open_prs, prs_today, pull_requests
+from github import my_logins, my_open_prs, prs_today, pull_requests, reset_github_cache
 from alerts import flush_phone, notify
 
 
@@ -660,27 +660,59 @@ def watch_for_waiting(interval=5):
 def collect_open_prs(sessions):
     """Your open pull requests: all of them on GitHub, plus any these chats
     mention, each with the chats that mention it, newest update first."""
-    chats = {key: [] for key in my_open_prs()}
+    authored, searched_at = my_open_prs()
+    chats = {key: [] for key in authored}
     for s in sessions:
         for key in s["prs"]:
             chats.setdefault(key, []).append(s)
     mine = my_logins()
-    found = zip(pull_requests(list(chats)), chats.values())
+    details = pull_requests(list(chats))
+    if any(key in authored and pr is None for key, pr in zip(chats, details)):
+        searched_at = None
+    found = zip(details, chats.values())
     return sorted([(pr, cs) for pr, cs in found if pr and pr["state"] == "open" and pr["author"] in mine],
-                  key=lambda item: item[0]["updated"], reverse=True)
+                  key=lambda item: item[0]["updated"], reverse=True), searched_at
+
+
+prs_refreshed_at = None
+prs_refresh_failed = False
+github_retry = threading.Event()
+
+
+def refresh_open_prs():
+    """Publish the latest list. Keep the last successful time if a read fails."""
+    global _open_prs, prs_refreshed_at, prs_refresh_failed
+    retry = github_retry.is_set()
+    try:
+        if retry:
+            reset_github_cache()
+        current, searched_at = collect_open_prs([s for s in snapshot() if not s["archived"]])
+        prs_refresh_failed = searched_at is None
+        if searched_at is not None:
+            prs_refreshed_at = searched_at
+        if current or not prs_refresh_failed or _open_prs is None:
+            _open_prs = current
+    except Exception as error:
+        print("prs:", error)
+        prs_refresh_failed = True
+        if retry:
+            PROBLEMS["GitHub"] = f"GitHub retry failed ({type(error).__name__})."
+    finally:
+        if retry:
+            github_retry.clear()
 
 
 def watch_prs(interval=30):
     """Keep your open pull requests fresh. Apart from the chat scan: a lookup
     can take seconds and must not hold the chats up."""
-    global _open_prs, _prs_today
+    global _prs_today
     while True:
+        refresh_open_prs()
         try:
-            _open_prs = collect_open_prs([s for s in snapshot() if not s["archived"]])
             _prs_today = prs_today()
         except Exception as error:
-            print("prs:", error)
-        time.sleep(interval)
+            print("prs today:", error)
+        github_retry.wait(interval)
 
 
 def chat_version(s):
@@ -704,7 +736,8 @@ def version():
               [(a["name"], a["task"], a["running"], int(a["at"] // 60)) for a in s["agents"]]) for s in snapshot()]
     prs = [(pr["repo"], pr["number"], pr["title"], pr["checks"], pr["review"], pr["draft"], pr["updated"], [c["id"] for c in chats])
            for pr, chats in _open_prs or []] if _open_prs is not None else None
-    return hashlib.sha1(json.dumps([shown, prs, _prs_today, sorted(health_problems())], default=str).encode()).hexdigest()[:16]
+    shown_prs = [prs, _prs_today, prs_refreshed_at, prs_refresh_failed, github_retry.is_set()]
+    return hashlib.sha1(json.dumps([shown, shown_prs, sorted(health_problems().items())], default=str).encode()).hexdigest()[:16]
 
 
 # --- Projects, Today and worktrees: what the pages show, decided here ---------

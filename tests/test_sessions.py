@@ -442,6 +442,108 @@ class UnclaimedWork(unittest.TestCase):
 
 
 class Checks(unittest.TestCase):
+    def test_retry_after_github_login(self):
+        from unittest.mock import patch
+
+        with (patch.object(github, "_accounts", None), patch.object(github, "_search", (0, set(), None)),
+              patch.object(github, "PROBLEMS", {}), patch.object(github.time, "time", return_value=1000) as now,
+              patch.object(github, "_gh_accounts", side_effect=[{}, {"me": "test"}]) as accounts,
+              patch.object(github, "_gh_run") as run):
+            run.return_value.returncode = 0
+            run.return_value.stdout = "[]"
+            github.my_open_prs()
+            self.assertIn("GitHub", github.PROBLEMS)
+            github.my_open_prs()
+            accounts.assert_called_once()
+            now.return_value += github.PR_TTL
+            github.my_open_prs()
+            run.assert_called_once()
+            self.assertNotIn("GitHub", github.PROBLEMS)
+
+    def test_partial_account_discovery_does_not_count_as_success(self):
+        from subprocess import CompletedProcess
+        from unittest.mock import patch
+
+        hosts = {"github.com": [{"login": name, "state": "success"} for name in ("one", "two")]}
+        status = CompletedProcess([], 0, json.dumps({"hosts": hosts}))
+        token = CompletedProcess([], 0, "test")
+        missing = CompletedProcess([], 1, "")
+        empty = CompletedProcess([], 0, "[]")
+        with (patch.object(github, "_accounts", None), patch.object(github, "_accounts_incomplete", False),
+              patch.object(github, "_search", (0, set(), None)), patch.object(github, "PROBLEMS", {}),
+              patch.object(github.time, "time", return_value=1000) as now,
+              patch.object(github, "_gh_run", side_effect=[status, token, missing, empty, status, token, token, empty, empty])):
+            self.assertIsNone(github.my_open_prs()[1])
+            self.assertIn("gh auth status", github.PROBLEMS["GitHub"])
+            now.return_value += github.PR_TTL
+            self.assertEqual(github.my_open_prs()[1], now.return_value)
+            self.assertNotIn("GitHub", github.PROBLEMS)
+
+    def test_manual_retry_bypasses_github_caches(self):
+        import threading
+        from unittest.mock import patch
+
+        retry = threading.Event()
+        retry.set()
+        with (patch.object(state, "github_retry", retry), patch.object(retry, "wait", side_effect=StopIteration),
+              patch.object(state, "_snapshot", []), patch.object(state, "_open_prs"), patch.object(state, "_prs_today"),
+              patch.object(state, "prs_refreshed_at", None), patch.object(state, "prs_refresh_failed", False),
+              patch.object(github, "_accounts", {"old": "test"}), patch.object(github, "_pr_cache", {1: None}),
+              patch.object(github, "_search", (time.time(), set(), None)), patch.object(github, "_today", (time.time(), time.strftime("%Y-%m-%d"), [])),
+              patch.object(github, "PROBLEMS", {"GitHub": "error"}), patch.object(github, "_gh_accounts", return_value={"new": "test"}),
+              patch.object(github, "_gh_run") as run):
+            run.return_value.returncode = 0
+            run.return_value.stdout = "[]"
+            with self.assertRaises(StopIteration):
+                state.watch_prs()
+            self.assertFalse(retry.is_set())
+            self.assertIsNotNone(state.prs_refreshed_at)
+            self.assertEqual(github.my_logins(), {"new"})
+            self.assertEqual(run.call_count, 3)
+            self.assertFalse(github._pr_cache)
+            self.assertNotIn("GitHub", github.PROBLEMS)
+
+    def test_pr_refresh_time_survives_cache_hits_and_failures(self):
+        from unittest.mock import patch
+
+        with (patch.object(state, "_snapshot", []), patch.object(state, "_open_prs", None),
+              patch.object(state, "prs_refreshed_at", None), patch.object(state, "prs_refresh_failed", False),
+              patch.object(github, "_accounts", {"me": "test"}), patch.object(github, "_search", (0, set(), None)),
+              patch.object(github, "PROBLEMS", {}), patch.object(github.time, "time", return_value=1000) as now,
+              patch.object(github, "_gh_run") as run, patch.object(state, "pull_requests", return_value=[]) as details):
+            run.return_value.returncode = 0
+            run.return_value.stdout = "[]"
+            for moment in (1000, 1030):
+                now.return_value = moment
+                state.refresh_open_prs()
+                self.assertEqual(state.prs_refreshed_at, 1000)
+                self.assertFalse(state.prs_refresh_failed)
+            run.assert_called_once()
+            for code in (1, 0):
+                now.return_value += github.PR_TTL
+                run.return_value.returncode = code
+                run.return_value.stderr = "offline"
+                run.return_value.stdout = '[{"repository":{"nameWithOwner":"org/repo"},"number":1}]'
+                details.return_value = [] if code else [None]
+                state.refresh_open_prs()
+                self.assertTrue(state.prs_refresh_failed)
+                self.assertEqual(state.prs_refreshed_at, 1000)
+
+    def test_github_retry_command_failure(self):
+        import threading
+        from unittest.mock import patch
+
+        retry = threading.Event()
+        retry.set()
+        with (patch.object(state, "github_retry", retry),
+              patch.object(state, "_snapshot", []), patch.object(state, "reset_github_cache"),
+              patch.object(state, "collect_open_prs", side_effect=FileNotFoundError),
+              patch.object(state, "prs_refresh_failed", False),
+              patch.object(state, "PROBLEMS", {"GitHub": "login failed"}), patch("builtins.print")):
+            state.refresh_open_prs()
+            self.assertFalse(retry.is_set())
+            self.assertIn("FileNotFoundError", state.PROBLEMS["GitHub"])
+
     def test_rerun_replaces_failure(self):
         old = {"workflowName": "CI", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE", "startedAt": "1"}
         new = {**old, "conclusion": "SUCCESS", "startedAt": "2"}

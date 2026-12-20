@@ -21,21 +21,25 @@ def _gh_run(args, **kwargs):
 
 def _gh_accounts():
     """Your GitHub accounts and their tokens, from the gh CLI."""
+    global _accounts_incomplete
     # JSON, because the plain output leaves names out when not run in a terminal.
     status = _gh_run(["gh", "auth", "status", "--json", "hosts"])
     try:
-        logins = [a["login"] for a in json.loads(status.stdout)["hosts"]["github.com"] if a.get("state") == "success"]
+        entries = json.loads(status.stdout)["hosts"]["github.com"]
+        logins = [a["login"] for a in entries if a.get("state") == "success"]
     except (ValueError, KeyError, TypeError):
-        logins = []
+        entries, logins = [], []
     accounts = {}
     for login in dict.fromkeys(logins):
         token = _gh_run(["gh", "auth", "token", "-u", login]).stdout.strip()
         if token:
             accounts[login] = token
+    _accounts_incomplete = len(logins) < len(entries) or len(accounts) < len(set(logins))
     return accounts
 
 
 _accounts = None
+_accounts_incomplete = False
 
 
 _pr_cache = {}  # (repo, number) -> (fetched_at, pr or None)
@@ -45,6 +49,15 @@ PR_FIELDS = "url,title,state,isDraft,author,updatedAt,headRefName,statusCheckRol
 
 
 FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+
+
+def reset_github_cache():
+    """Discard cached accounts and pull requests before a manual retry."""
+    global _accounts, _search, _today
+    _accounts = None
+    _search = (0, set(), None)
+    _today = (0, "", [])
+    _pr_cache.clear()
 
 
 def _checks(rollup):
@@ -85,15 +98,15 @@ def pull_request(repo, number):
     return pr
 
 
-_search = (0, set())  # (fetched_at, your open pull requests as (repo, number))
+_search = (0, set(), None)  # Attempt time, open PR keys and successful search time.
 
 
 def my_open_prs():
-    """Every open pull request any of your accounts authored, from GitHub search."""
+    """Return open PR keys and the search time if all accounts succeeded."""
     global _accounts, _search
     if time.time() - _search[0] < PR_TTL:
-        return _search[1]
-    if _accounts is None:
+        return _search[1:]
+    if not _accounts or _accounts_incomplete:
         _accounts = _gh_accounts()
     keys, errors = set(), []
     for token in _accounts.values():
@@ -105,12 +118,15 @@ def my_open_prs():
             errors.append((result.stderr.strip().splitlines() or ["?"])[-1])
     if not _accounts:
         PROBLEMS["GitHub"] = "gh has no logged-in account: run gh auth login"
-    elif len(errors) == len(_accounts):
+    elif errors:
         PROBLEMS["GitHub"] = f"pull request search failed: {errors[0]}"
+    elif _accounts_incomplete:
+        PROBLEMS["GitHub"] = "Some GitHub accounts are unavailable. Run gh auth status to check each account."
     else:
         PROBLEMS.pop("GitHub", None)
-    _search = (time.time(), keys)
-    return keys
+    now = time.time()
+    _search = (now, keys, None if "GitHub" in PROBLEMS else now)
+    return _search[1:]
 
 
 def my_logins():
