@@ -135,6 +135,12 @@ class RealCases(unittest.TestCase):
         s = {**self.chats["codex:codex-app-approval"], "app_request": (self.now - 5, "Let Codex use TextEdit?"), "mtime": self.now - 5}
         self.assertEqual(state.chat_status(s, self.now, None), ("active", ""))
 
+    def test_codex_async_question_waits_until_you_reply(self):
+        # request_user_input_async gets its result at once and the agent works on; your reply comes later as a user message.
+        self.assertEqual(self.status("codex:codex-async-question"), ("waiting", "Asked you a question"))
+        self.assertEqual(self.chats["codex:codex-async-question"]["question"],
+                         "Should I open the installer after review?\n  • Leave the changes in the workspace\n  • Open the installer")
+
     def test_codex_advice_is_not_a_request(self):
         self.assertEqual(self.status("codex:codex-advice"), ("idle", ""))
 

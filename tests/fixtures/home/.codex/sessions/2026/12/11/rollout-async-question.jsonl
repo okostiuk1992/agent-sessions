@@ -1,0 +1,10 @@
+{"timestamp": "@-600@", "type": "session_meta", "payload": {"id": "codex-async-question", "cwd": "/work/app", "originator": "Codex Desktop", "source": "vscode", "thread_source": "user", "git": {"branch": "main"}}}
+{"timestamp": "@-402@", "type": "turn_context", "payload": {"cwd": "/work/app", "model": "gpt-test"}}
+{"timestamp": "@-402@", "type": "event_msg", "payload": {"type": "task_started"}}
+{"timestamp": "@-401@", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Add the export button"}]}}
+{"timestamp": "@-300@", "type": "response_item", "payload": {"type": "function_call", "status": "completed", "name": "request_user_input_async", "arguments": "{\"questions\":[{\"title\":\"Should I merge the earlier export branch first?\",\"options\":[\"Merge it first\",\"Leave it\"]}]}", "call_id": "call_old"}}
+{"timestamp": "@-300@", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "call_old", "output": "{\"accepted\":true}"}}
+{"timestamp": "@-250@", "type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<send_user_message_question_reply>\n[{\"questionItemId\":\"[\\\"request_user_input_async\\\",\\\"call_old\\\",0]\",\"answer\":\"Leave it\"}]\n</send_user_message_question_reply>"}]}}
+{"timestamp": "@-100@", "type": "response_item", "payload": {"type": "function_call", "status": "completed", "name": "request_user_input_async", "arguments": "{\"questions\":[{\"title\":\"Should I open the installer after review?\",\"options\":[\"Leave the changes in the workspace\",\"Open the installer\"]}]}", "call_id": "call_ask"}}
+{"timestamp": "@-100@", "type": "response_item", "payload": {"type": "function_call_output", "call_id": "call_ask", "output": "{\"accepted\":true}"}}
+{"timestamp": "@-5@", "type": "response_item", "payload": {"type": "custom_tool_call", "status": "completed", "name": "exec", "input": "await waitForTests()", "call_id": "call_wait"}}

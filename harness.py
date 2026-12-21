@@ -90,8 +90,9 @@ def question_text(args):
         return "Approve this plan?\n" + args["plan"]
     lines = []
     for q in args.get("questions") or []:
-        lines.append(q.get("question", ""))
-        lines += [f"  • {o.get('label', '')}" + (f": {o['description']}" if o.get("description") else "") for o in q.get("options") or []]
+        lines.append(q.get("question") or q.get("title", ""))  # request_user_input_async: title, options as plain text
+        lines += [f"  • {o}" if isinstance(o, str) else f"  • {o.get('label', '')}" + (f": {o['description']}" if o.get("description") else "")
+                  for o in q.get("options") or []]
     return "\n".join(lines)
 
 
@@ -264,6 +265,7 @@ def app_request(args):
 def parse_codex(path):
     s = _new_session("codex", path)
     app_calls = {}  # computer-use calls that open an app: call id -> (time, what it asks)
+    open_asks = set()  # request_user_input_async calls: answered by a later user message, not by their result
     for line in _lines(path):
         s["prs"].update(PR_URL.findall(line))
         try:
@@ -304,6 +306,8 @@ def parse_codex(path):
                 s["messages"].append(("tool", tool_line(p.get("name", ""), p.get("arguments") or p.get("input")), d.get("timestamp", "")))
             if p.get("name") in QUESTION_TOOLS:
                 s["asked"][p.get("call_id")] = question_text(p.get("arguments") or p.get("input"))
+            if p.get("name") == ASYNC_QUESTION:
+                open_asks.add(p.get("call_id"))
             code = p.get("input") or p.get("arguments") or ""
             try:  # exec_command passes JSON arguments; exec passes a script with the commands in it
                 args = json.loads(code) if p.get("arguments") else {}
@@ -320,10 +324,15 @@ def parse_codex(path):
                     if "${" not in f:
                         s["edited"][f] = (_epoch(d.get("timestamp")) or 0, s.get("branch", ""), s["cwd"])
         elif d.get("type") == "response_item" and p.get("type") in ("function_call_output", "custom_tool_call_output"):
-            s["done"].add(p.get("call_id"))
+            if p.get("call_id") not in open_asks:  # an async question's result only says it was shown
+                s["done"].add(p.get("call_id"))
         elif d.get("type") == "response_item" and p.get("type") == "message" and p.get("role") in ("user", "assistant", "developer"):
             text = _text(p.get("content"))
             text = _plain(text) if p["role"] == "user" else text
+            if p["role"] == "user":  # your reply names the question's call; a new prompt leaves it behind
+                answered = {call for call in open_asks if call in text or _is_prompt(text)}
+                s["done"] |= answered
+                open_asks -= answered
             if s.get("copied"):  # a sub-agent: the parent's history comes first, up to the note that spawns it
                 if text.startswith(SPAWNED):
                     s["copied"], s["task_next"] = False, True
@@ -460,7 +469,8 @@ def antigravity_sessions():
 AGENT_TOOLS = {"Agent", "Task", "SendMessage", "spawn_agent", "wait", "wait_agent", "send_input", "close_agent", "resume_agent"}
 
 
-QUESTION_TOOLS = {"AskUserQuestion", "ExitPlanMode", "request_user_input"}
+ASYNC_QUESTION = "request_user_input_async"  # Codex: the agent asks and works on until you reply
+QUESTION_TOOLS = {"AskUserQuestion", "ExitPlanMode", "request_user_input", ASYNC_QUESTION}
 
 
 def claude_agents(s):
