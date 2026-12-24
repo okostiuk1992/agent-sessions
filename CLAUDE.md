@@ -48,22 +48,6 @@ Read `state._open_prs` through the module: the PR thread replaces it.
 - Prefer one state value (a string such as `"waiting"`, `"review"`) over several boolean flags.
 - Do not change the JSON file formats (`archived.json`, `reviewed.json`, `mac.json`, `phone.json`) or page URLs unless the change asks for it.
 
-## External review
-
-Use the shared review selection in `~/personal-projects/agent-harness/README.md` with these stricter limits.
-
-- Give external reviewers pinned commit IDs and a scoped read-only Git reader. Never send a patch or give direct checkout access.
-- Exclude secrets, transcripts, and local settings for every provider.
-- For Claude, use the shared scoped Claude review.
-- For Codex, use the same scoped snapshot, page confirmation, and cleanup. Run it from an empty directory with `--ephemeral --ignore-user-config -s read-only`.
-  Give it only the scoped reader. Disable its shell, web search, hooks, apps, plugins, and delegation.
-  Do not use the shared Codex repository command here, because it can read the whole checkout.
-- Do not use the shared Gemini patch review here, because it sends a patch.
-- For a joint review, provide the commit range of each project and check the contract between them.
-- Include in-scope local edits only through the frozen snapshot of the scoped reader (`--local`).
-  For a review of specific commits, exclude local edits and report them.
-- Never commit, push, or send a patch to obtain coverage. If scoped access fails, report incomplete coverage.
-
 ## Where the data comes from
 
 | Harness | Source | Notes |
