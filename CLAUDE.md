@@ -38,33 +38,31 @@ Read `state._open_prs` through the module: the PR thread replaces it.
 - Put each piece of logic in the module that owns it (table above). `common` holds only truly cross-cutting constants and helpers, not harness, git or page logic.
 - Keep the web layer thin: `web.py` renders pages and translates requests and responses; it does not own workflows such as notifications or archiving. Put new file, database, `git` or `gh` reads in `harness`, `repos`, `github` or `state`, and call them from `web.py`.
 - An adapter (`harness`, `repos`, `github`) reads one source. It holds no policy such as when a chat waits or which alert goes out: that belongs in `state`.
-- Split code when it has more than one reason to change, not because it is long.
 - Name functions `<verb>_<subject>` for one specific operation (`mark_reviewed`, not `handle_chat`); do not add `*_service` / `*_manager` modules or catch-all helpers.
 - Validate external data where it enters: harness files, the Antigravity database, `git`/`gh` output, request parameters, browser storage. Past that point, trust the shapes this code produces; do not add duplicate shape checks or defaults for fields that are always set.
 - Keep error handling that has a purpose. Remove a guard only after you trace its producer and consumers. Do not add fallbacks that hide failures; record failed reads in `common.FAILED` / `common.PROBLEMS`. A read that fails must not look like an empty result; a real empty result still works.
 - Page JavaScript in `static/` trusts the responses of this server's own endpoints (`/version`, `/notices`). Do not add shape checks there; fix the producer instead. Browser storage is outside data: read it through `stored()` (`static/stored.js`).
 - Keep queries and commands apart. A query (`snapshot`, `find`, `recent`, `version`) does not change state; caching its result is fine. A command uses a mutation verb (`archive`, `mark_reviewed`, `save_mac_settings`) and owns the change. It may return its outcome.
 - Make best-effort steps explicit: when a failure is ignored on purpose (a notification that does not send), say so in a comment and record it where it matters.
+- Prefer small, explicit functions. Accept local duplication when it keeps the code clear. Add an abstraction only for a second real caller. Do not split code only because it is long.
 - Prefer one state value (a string such as `"waiting"`, `"review"`) over several boolean flags.
-- Prefer small, explicit functions. Accept local duplication when it keeps the code clear; add an abstraction only for a second real caller.
 - Do not change the JSON file formats (`archived.json`, `reviewed.json`, `mac.json`, `phone.json`) or page URLs unless the change asks for it.
 
 ## External review
 
-Use commit IDs and read-only Git access. Keep full patches out of the prompt and standard input.
-The external model processes the code it reads. Check transfer permissions before you start.
+Use the shared review selection in `~/personal-projects/agent-harness/README.md` with these stricter limits.
 
-- Resolve the agreed base and tip to commit IDs for each project. Check ancestry, the commit list and the changed files.
-- For a joint review, provide both ranges and ask the reviewer to check the contract between the projects.
-- Check staged, unstaged and untracked changes locally. Exclude them from a review of specific commits.
-- For a full review, expose in-scope local edits through an authorized read-only snapshot. Report missing coverage.
-- Restrict reads to the agreed changes and necessary source lines at the pinned revisions. Exclude secrets, transcripts and local settings.
-- Run Claude from an empty directory with `--restricted --tools "" --permission-mode dontAsk --strict-mcp-config`.
-- Use `--mcp-config` for one read-only Git adapter. Allow only its change and source readers with `--allowedTools`.
-- Disable shell access, writes, hooks, unrelated integrations, delegation and session persistence.
-- Check that the reader accepts approved paths and refuses unrelated paths. If access fails, report the gap.
-- Require confirmation that the reviewer read every change in each range. Report incomplete coverage and unresolved findings.
-- Check each finding against the source. Report severity, project, file and line, impact and the smallest safe fix.
+- Give external reviewers pinned commit IDs and a scoped read-only Git reader. Never send a patch or give direct checkout access.
+- Exclude secrets, transcripts, and local settings for every provider.
+- For Claude, use the shared scoped Claude review.
+- For Codex, use the same scoped snapshot, page confirmation, and cleanup. Run it from an empty directory with `--ephemeral --ignore-user-config -s read-only`.
+  Give it only the scoped reader. Disable its shell, web search, hooks, apps, plugins, and delegation.
+  Do not use the shared Codex repository command here, because it can read the whole checkout.
+- Do not use the shared Gemini patch review here, because it sends a patch.
+- For a joint review, provide the commit range of each project and check the contract between them.
+- Include in-scope local edits only through the frozen snapshot of the scoped reader (`--local`).
+  For a review of specific commits, exclude local edits and report them.
+- Never commit, push, or send a patch to obtain coverage. If scoped access fails, report incomplete coverage.
 
 ## Where the data comes from
 
