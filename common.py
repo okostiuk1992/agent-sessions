@@ -56,6 +56,11 @@ def _load_json(path):
         return json.load(f)
 
 
+def read_switch(form, name):
+    """Whether a switch of a posted form is on. form: field -> list of values. An empty value is off."""
+    return bool((form.get(name) or [""])[0])
+
+
 def _read_json(path):
     """One of this page's own files (settings, marks): its contents, or None
     when it does not exist (the defaults apply). One that exists but cannot

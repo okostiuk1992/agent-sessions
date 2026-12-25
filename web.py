@@ -18,7 +18,7 @@ from alerts import (PHONE_KINDS, mac_alert, mac_app_status, note_mac_app, read_m
                     save_phone_settings, send_phone)
 from startup import read_startup, save_startup_settings
 from state import (archive, chat_version, chats_today, filter_prs, find, find_agent, health_problems, list_worktrees,
-                   open_in_app, open_in_terminal, project_of, projects_of_chat, rank_projects, resume_command,
+                   open_in_app, open_in_terminal, project_of, projects_of_chat, recent_projects, resume_command,
                    set_hidden, snapshot, summarize_status, summarize_today, transcript_version, version, work_projects)
 
 
@@ -576,15 +576,15 @@ def settings_page(qs, project=""):
     return index_page("settings", project, qs)
 
 
-def _segments(title, name, options, selected, form=""):
+def _segments(title, name, options, selected):
     """A small fixed choice: radio inputs drawn as one row of buttons. options: (value, id, text)."""
-    labels = "".join(f"<label><input type=radio name={name} value='{v}'{f' id={id_}' if id_ else ''}{form}{' checked' if v == selected else ''}>"
+    labels = "".join(f"<label><input type=radio name={name} value='{v}'{f' id={id_}' if id_ else ''}{' checked' if v == selected else ''}>"
                      f"<span>{text}</span></label>" for v, id_, text in options)
     return f"<fieldset class=segments><legend class=visually-hidden>{title}</legend>{labels}</fieldset>"
 
 
 def _switch_segments(title, name, flag):
-    """On or Off. Off has an empty value, which a form post leaves out, as an unchecked checkbox did."""
+    """On or Off. Off has an empty value: common.read_switch reads it as off."""
     return _segments(title, name, (("1", "", "On"), ("", "", "Off")), "1" if flag else "")
 
 
@@ -610,16 +610,24 @@ def settings_html(qs):
         f"<label><input type=checkbox class=bn-kind value={k}><span>Browser</span></label>"
         f"<label class=to-phone><input type=checkbox name=phone_kinds value={k}{on(k in phone_kinds)}><span>Phone</span></label></fieldset>"))
         for k, (label, help_) in KIND_LABELS.items())
-    # The browser and theme choices are kept in this browser, so their inputs stay out of the form (form=bn names no form).
+    # The browser and theme choices are kept in this browser, so their sections are outside the form.
     theme = _segments("Color theme", "theme", (("system", "theme-system", "System"), ("light", "theme-light", "Light"),
-                                               ("dark", "theme-dark", "Dark")), "system", " form=bn")
-    browser = _segments("Notifications in this browser", "bn", (("on", "bn-on", "On"), ("off", "bn-off", "Off")), "off", " form=bn")
+                                               ("dark", "theme-dark", "Dark")), "system")
+    browser = _segments("Notifications in this browser", "bn", (("on", "bn-on", "On"), ("off", "bn-off", "Off")), "off")
     remove_token = _setting_row("Saved token", "Remove removes the saved token when you save.", _segments(
         "Saved token", "clear_token", (("", "", "Keep"), ("1", "", "Remove")), "")) if phone.get("token") else ""
     token_hint = "Saved: leave empty to keep" if phone.get("token") else "Only for a server with access control"
     return f"""<p class=muted>Choose which events need your attention and where to receive alerts.</p>
 <nav class=settings-nav aria-label="Settings sections"><a href=#alerts>Alerts</a><a href=#mac>This Mac</a>
 <a href=#startup>Startup</a><a href=#browser>Browser</a><a href=#phone>Phone</a><a href=#appearance>Appearance</a></nav>{note}
+<div class=settings>
+<section class='card choices' id=browser><h2>This browser <span class='chip off' id=bn-chip>Off</span></h2>
+{_setting_row("Notifications", "Keep a tab open to receive alerts. Select an alert to open its session or pull request.", browser)}
+<p id=bn-state class=state>Off in this browser.</p>
+{_setting_row("Test", "Show a test notification in this browser.", "<button type=button id=bn-test class=alt>Show a test</button>")}</section>
+<section class='card choices' id=appearance><h2>Appearance</h2>
+{_setting_row("Theme", "The colors of every page in this browser. System follows the setting of this device.", theme)}</section>
+</div>
 <form method=post action=/settings class=settings id=settings>
 <section class='card choices' id=alerts><h2>Where alerts go</h2>
 {alert_rows}
@@ -634,10 +642,6 @@ def settings_html(qs):
               _switch_segments("Start at login", "login_start", startup["login"]))}
 {_setting_row("Menu bar icon", "The icon shows waiting sessions and review requests. The first build can take a minute.",
               _switch_segments("Menu bar icon", "menu_bar", startup["tray"]))}</section>
-<section class='card choices' id=browser><h2>This browser <span class='chip off' id=bn-chip>Off</span></h2>
-{_setting_row("Notifications", "Keep a tab open to receive alerts. Select an alert to open its session or pull request.", browser)}
-<p id=bn-state class=state>Off in this browser.</p>
-{_setting_row("Test", "Show a test notification in this browser.", "<button type=button id=bn-test class=alt>Show a test</button>")}</section>
 <section class='card choices' id=phone><h2>Your phone <span class=muted>through <a href=https://ntfy.sh target=_blank rel=noopener>ntfy</a></span>
 <span class='chip {"on" if topic else "off"}'>{"On" if topic else "Not set up"}</span></h2>
 <h3>Connection</h3>
@@ -659,8 +663,6 @@ def settings_html(qs):
               f"<div class=hours><input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}' aria-label='Quiet from'> to "
               f"<input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}' aria-label='Quiet until'></div>")}
 {_setting_row("Test", "Save the settings and send a test alert to your phone.", "<button formaction=/settings/test/phone class=alt>Save and send a test</button>")}</section>
-<section class='card choices' id=appearance><h2>Appearance</h2>
-{_setting_row("Theme", "The colors of every page in this browser. System follows the setting of this device.", theme)}</section>
 <div class=savebar id=savebar hidden><span>Unsaved changes</span><button type=button class=alt id=discard>Discard</button><button>Save changes</button></div>
 </form>{SETTINGS_JS}"""
 
@@ -909,7 +911,7 @@ def git_filter(group):
 def index_page(group, project="", qs=None):
     page_version = version()
     everything = snapshot()
-    all_projects = rank_projects(everything)
+    all_projects = recent_projects(everything)
     _labels.update(project_labels(all_projects))
     if project not in all_projects:
         project = ""

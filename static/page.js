@@ -24,9 +24,8 @@ function paintProjectRows() {
     title.textContent = name;
     row.append(title);
     if (path) {
-      const detail = document.createElement('small'), mins = Math.floor((Date.now()/1000 - ts)/60);
-      const age = mins < 1 ? 'just now' : mins < 60 ? mins+' min ago' : mins < 1440 ? Math.floor(mins/60)+' h ago' : Math.floor(mins/1440)+' d ago';
-      detail.textContent = path+' · '+age;
+      const detail = document.createElement('small'), mins = minutesSince(ts);
+      detail.textContent = path+' · '+(mins < 1 ? 'just now' : ageText(mins)+' ago');
       row.append(detail);
     }
     return row;
@@ -402,10 +401,14 @@ document.addEventListener('keydown', event => {
   if (menu) { event.stopImmediatePropagation(); menu.open = false; menu.querySelector('summary').focus(); }
 });
 
+// The time since a moment, in whole minutes, and its text: "5 min", "2 h 5 min".
+function minutesSince(seconds) { return Math.floor((Date.now()/1000 - seconds)/60); }
+function ageText(mins) { return mins < 60 ? mins+' min' : Math.floor(mins/60)+' h '+(mins%60)+' min'; }
+
 function tick() {
   for (const el of document.querySelectorAll('#results .since,#results [data-time],#pr-refresh time')) {
-    const mins = Math.floor((Date.now()/1000 - Number(el.dataset.t || el.dataset.time))/60);
-    const age = mins < 1 ? 'Just now' : mins < 60 ? mins+' min' : Math.floor(mins/60)+' h '+(mins%60)+' min';
+    const mins = minutesSince(Number(el.dataset.t || el.dataset.time));
+    const age = mins < 1 ? 'Just now' : ageText(mins);
     if (el.closest('#pr-refresh')) el.textContent = mins < 1 ? 'Updated just now' : 'Updated '+age+' ago';
     else el.textContent = el.classList.contains('since') ? ' · '+age : age;
   }

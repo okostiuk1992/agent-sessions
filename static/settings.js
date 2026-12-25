@@ -1,8 +1,8 @@
 // Settings page behavior.
 (()=>{
 // One section shows at a time. The address picks it (/settings#phone); a save returns to the section it left.
-const sections=[...document.querySelectorAll('#settings>section')],tabs=[...document.querySelectorAll('.settings-nav a')];
-const names=sections.map(s=>s.id);
+const sections=[...document.querySelectorAll('.settings>section')],tabs=[...document.querySelectorAll('.settings-nav a')];
+const names=tabs.map(a=>a.hash.slice(1));
 function showSection(){const hash=location.hash.slice(1),kept=stored(sessionStorage,'settings-section','');
 const name=names.includes(hash)?hash:names.includes(kept)?kept:names[0];
 sessionStorage.setItem('settings-section',JSON.stringify(name));
@@ -44,12 +44,12 @@ copy.onclick=()=>navigator.clipboard.writeText(topic.value).then(()=>{copy.textC
 dim();
 
 // Unsaved changes: a bar to save or discard, and a warning before leaving the page.
-const bar=document.getElementById('savebar'),start=new URLSearchParams(new FormData(form)).toString();
-let leaving=false;const dirty=()=>new URLSearchParams(new FormData(form)).toString()!==start;
+const bar=document.getElementById('savebar');let leaving=false;
 // A tab is marked while its section holds an unsaved change, because that section can be out of sight.
-const fields=s=>[...s.querySelectorAll('[name]')].filter(f=>f.form===form).map(f=>f.type==='radio'||f.type==='checkbox'?f.checked:f.value).join('\n');
-const first=new Map(sections.map(s=>[s.id,fields(s)]));
-function mark(){bar.hidden=!dirty();for(const a of tabs)a.classList.toggle('changed',first.get(a.hash.slice(1))!==fields(document.getElementById(a.hash.slice(1))));}
+const fields=s=>[...s.querySelectorAll('[name]')].map(f=>f.type==='radio'||f.type==='checkbox'?f.checked:f.value).join('\n');
+const saved=sections.filter(s=>form.contains(s)),first=new Map(saved.map(s=>[s.id,fields(s)]));
+const changed=s=>first.get(s.id)!==fields(s),dirty=()=>saved.some(changed);
+function mark(){bar.hidden=!dirty();for(const s of saved)tabs.find(a=>a.hash==='#'+s.id).classList.toggle('changed',changed(s));}
 form.addEventListener('input',()=>{mark();dim();});form.addEventListener('change',mark);
 // A field that stops the save can be in a hidden section: show that section, so the browser can point at it.
 form.addEventListener('invalid',e=>{if(e.target.closest('section').hidden)openSection(e.target.closest('section').id);},true);

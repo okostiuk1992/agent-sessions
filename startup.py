@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-from common import HOME
+from common import HOME, read_switch
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -128,8 +128,9 @@ def save_startup_settings(form):
     """Apply the Settings form's Startup switches, changing only what changed. Returns what went wrong, or ""."""
     now = read_startup()
     errors = []
-    if bool(form.get("login_start")) != now["login"]:
-        errors.append(set_login_start(bool(form.get("login_start"))))
-    if bool(form.get("menu_bar")) != now["tray"]:
-        errors.append(set_menu_bar_icon(bool(form.get("menu_bar"))))
+    login, tray = read_switch(form, "login_start"), read_switch(form, "menu_bar")
+    if login != now["login"]:
+        errors.append(set_login_start(login))
+    if tray != now["tray"]:
+        errors.append(set_menu_bar_icon(tray))
     return " ".join(e for e in errors if e)

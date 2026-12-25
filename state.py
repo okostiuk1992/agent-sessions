@@ -868,8 +868,8 @@ def work_projects(s):
     return list(dict.fromkeys(main_repo(w["root"]) for w in s["work"]))
 
 
-def rank_projects(sessions):
-    """Every project the chats belong to with the time of its last activity, newest first."""
+def recent_projects(sessions):
+    """{project: time of its last activity} for every project the chats belong to, newest first."""
     latest = {}
     for s in sessions:
         for name in projects_of_chat(s):

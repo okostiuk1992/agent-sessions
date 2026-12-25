@@ -9,7 +9,7 @@ import time
 import urllib.request
 from datetime import datetime
 
-from common import _read_json
+from common import _read_json, read_switch
 
 
 def notify(title, message, brief="", kind=None, url="/", chat=None):
@@ -142,9 +142,9 @@ def mac_alert(title, message, kind=None, url="/", chat=None):
 def save_mac_settings(form):
     """Write mac.json from the Settings form; with everything at its default, remove it."""
     config = {}
-    if not form.get("mac_on"):
+    if not read_switch(form, "mac_on"):
         config["off"] = True
-    if not form.get("mac_sound"):
+    if not read_switch(form, "mac_sound"):
         config["sound"] = False
     kinds = [k for k in form.get("mac_kinds", []) if k in PHONE_KINDS]
     if len(kinds) != len(PHONE_KINDS):

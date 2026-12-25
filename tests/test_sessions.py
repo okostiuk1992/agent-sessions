@@ -1020,6 +1020,8 @@ class Notices(unittest.TestCase):
         self.assertFalse(alerts.mac_alert("T", "M", "wait"))
         self.assertTrue(alerts.mac_alert("T", "M", "pr"))
         self.assertNotIn("sound name", ran[-1])
+        alerts.save_mac_settings({"mac_on": [""], "mac_sound": [""]})  # an empty value is off, as an absent one
+        self.assertEqual(json.load(open(alerts.MAC_FILE))["off"], True)
         alerts.save_mac_settings({})
         self.assertFalse(alerts.mac_alert("T", "M", "pr"))  # off
         alerts.save_mac_settings({"mac_on": ["1"], "mac_sound": ["1"], "mac_kinds": list(alerts.PHONE_KINDS)})
