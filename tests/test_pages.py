@@ -324,8 +324,10 @@ class Pages(unittest.TestCase):
         page = check(self, web.settings_page({"saved": "1"}))
         self.assertIn("value='agent-x1'", page)
         self.assertIn("class=bn-kind value=wait", page)
-        self.assertEqual(page.count("<div class='choice-row "), 7 + 3 + 2 + 2 + 8)  # alerts, Mac, startup, browser, phone with a saved token
+        self.assertEqual(page.count("<div class='choice-row "), 7 + 3 + 2 + 2 + 8 + 1)  # alerts, Mac, startup, browser, phone with a saved token, appearance
         self.assertIn("<input type=radio name=quiet_on value=''  checked><span>Off</span>".replace("  ", " "), page)
+        self.assertIn("id=theme-system", page)
+        self.assertEqual(page.count("<a href=#"), page.count("<section class='card choices' id=") + 1)  # a tab per section, and the phone hint
         self.assertNotIn("switch", page.split("id=settings")[1].split("</form>")[0])
         self.assertIn("Saved.", page)
         self.assertIn("href='/settings' aria-current=page", page)  # inside the shared shell, with the sidebar
@@ -400,7 +402,7 @@ class Pages(unittest.TestCase):
         self.assertIn("<dialog id=view-dialog", page)
         self.assertIn("id=view-summary", page)
         self.assertIn("id=undo-view", page)
-        self.assertIn("id=theme", page)
+        self.assertNotIn("id=theme", page)  # the theme choice is on Settings
         self.assertIn("data-agent='claude'", page)
 
     def test_chat_page(self):

@@ -1,5 +1,24 @@
 // Settings page behavior.
 (()=>{
+// One section shows at a time. The address picks it (/settings#phone); a save returns to the section it left.
+const sections=[...document.querySelectorAll('#settings>section')],tabs=[...document.querySelectorAll('.settings-nav a')];
+const names=sections.map(s=>s.id);
+function showSection(){const hash=location.hash.slice(1),kept=stored(sessionStorage,'settings-section','');
+const name=names.includes(hash)?hash:names.includes(kept)?kept:names[0];
+sessionStorage.setItem('settings-section',JSON.stringify(name));
+for(const s of sections)s.hidden=s.id!==name;
+for(const a of tabs){if(a.hash==='#'+name)a.setAttribute('aria-current','true');else a.removeAttribute('aria-current');}}
+addEventListener('hashchange',showSection);showSection();
+// A tab changes the section in place: following the link would scroll the tabs out of view.
+function openSection(name){history.pushState(null,'','#'+name);showSection();}
+for(const a of document.querySelectorAll('.settings-nav a,.phone-hint'))a.onclick=e=>{e.preventDefault();openSection(a.hash.slice(1));};
+
+// The theme: kept in this browser and applied at once.
+const shown=document.documentElement.dataset.theme;
+document.getElementById('theme-'+(['light','dark'].includes(shown)?shown:'system')).checked=true;
+for(const t of document.querySelectorAll('[name=theme]'))t.onchange=()=>{
+document.documentElement.dataset.theme=t.value;localStorage.setItem('theme',JSON.stringify(t.value));};
+
 // This browser: on/off, test, and its choice of alerts, kept in localStorage and saved at once.
 const state=document.getElementById('bn-state'),chip=document.getElementById('bn-chip');
 const permission=()=>'Notification' in window?Notification.permission:'unsupported';
@@ -27,7 +46,13 @@ dim();
 // Unsaved changes: a bar to save or discard, and a warning before leaving the page.
 const bar=document.getElementById('savebar'),start=new URLSearchParams(new FormData(form)).toString();
 let leaving=false;const dirty=()=>new URLSearchParams(new FormData(form)).toString()!==start;
-form.addEventListener('input',()=>{bar.hidden=!dirty();dim();});form.addEventListener('change',()=>{bar.hidden=!dirty();});
+// A tab is marked while its section holds an unsaved change, because that section can be out of sight.
+const fields=s=>[...s.querySelectorAll('[name]')].filter(f=>f.form===form).map(f=>f.type==='radio'||f.type==='checkbox'?f.checked:f.value).join('\n');
+const first=new Map(sections.map(s=>[s.id,fields(s)]));
+function mark(){bar.hidden=!dirty();for(const a of tabs)a.classList.toggle('changed',first.get(a.hash.slice(1))!==fields(document.getElementById(a.hash.slice(1))));}
+form.addEventListener('input',()=>{mark();dim();});form.addEventListener('change',mark);
+// A field that stops the save can be in a hidden section: show that section, so the browser can point at it.
+form.addEventListener('invalid',e=>{if(e.target.closest('section').hidden)openSection(e.target.closest('section').id);},true);
 form.addEventListener('submit',()=>{leaving=true;});
 document.getElementById('discard').onclick=()=>{leaving=true;location.reload();};
 addEventListener('beforeunload',e=>{if(!leaving&&dirty())e.preventDefault();});

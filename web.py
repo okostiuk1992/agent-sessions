@@ -30,8 +30,6 @@ with open(os.path.join(STATIC, "style.css")) as _f:
     CSS = _f.read()
 
 
-with open(os.path.join(STATIC, "theme.js")) as _f:
-    THEME_JS = f"<script>{_f.read()}</script>"
 
 
 with open(os.path.join(STATIC, "page.js")) as _f:
@@ -612,18 +610,21 @@ def settings_html(qs):
         f"<label><input type=checkbox class=bn-kind value={k}><span>Browser</span></label>"
         f"<label class=to-phone><input type=checkbox name=phone_kinds value={k}{on(k in phone_kinds)}><span>Phone</span></label></fieldset>"))
         for k, (label, help_) in KIND_LABELS.items())
-    # The browser choice is kept in this browser, so its inputs stay out of the form (form=bn names no form).
+    # The browser and theme choices are kept in this browser, so their inputs stay out of the form (form=bn names no form).
+    theme = _segments("Color theme", "theme", (("system", "theme-system", "System"), ("light", "theme-light", "Light"),
+                                               ("dark", "theme-dark", "Dark")), "system", " form=bn")
     browser = _segments("Notifications in this browser", "bn", (("on", "bn-on", "On"), ("off", "bn-off", "Off")), "off", " form=bn")
     remove_token = _setting_row("Saved token", "Remove removes the saved token when you save.", _segments(
         "Saved token", "clear_token", (("", "", "Keep"), ("1", "", "Remove")), "")) if phone.get("token") else ""
     token_hint = "Saved: leave empty to keep" if phone.get("token") else "Only for a server with access control"
     return f"""<p class=muted>Choose which events need your attention and where to receive alerts.</p>
 <nav class=settings-nav aria-label="Settings sections"><a href=#alerts>Alerts</a><a href=#mac>This Mac</a>
-<a href=#startup>Startup</a><a href=#browser>Browser</a><a href=#phone>Phone</a></nav>{note}
+<a href=#startup>Startup</a><a href=#browser>Browser</a><a href=#phone>Phone</a><a href=#appearance>Appearance</a></nav>{note}
 <form method=post action=/settings class=settings id=settings>
 <section class='card choices' id=alerts><h2>Where alerts go</h2>
 {alert_rows}
-<p class='muted small'>This browser saves its choices immediately. Select Save changes for Mac and phone settings.</p></section>
+<p class='muted small'>This browser saves its choices immediately. Select Save changes for Mac and phone settings.
+<a href=#phone class=phone-hint>Set a topic to turn on phone alerts.</a></p></section>
 <section class='card choices' id=mac><h2>This Mac</h2>
 {_setting_row("Notifications", MAC_SHOWN_BY[mac_app_status()], _switch_segments("Notifications on this Mac", "mac_on", mac.get("off") is not True))}
 {_setting_row("Sound", "Play a sound with each notification.", _switch_segments("Sound", "mac_sound", mac.get("sound") is not False))}
@@ -658,6 +659,8 @@ def settings_html(qs):
               f"<div class=hours><input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}' aria-label='Quiet from'> to "
               f"<input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}' aria-label='Quiet until'></div>")}
 {_setting_row("Test", "Save the settings and send a test alert to your phone.", "<button formaction=/settings/test/phone class=alt>Save and send a test</button>")}</section>
+<section class='card choices' id=appearance><h2>Appearance</h2>
+{_setting_row("Theme", "The colors of every page in this browser. System follows the setting of this device.", theme)}</section>
 <div class=savebar id=savebar hidden><span>Unsaved changes</span><button type=button class=alt id=discard>Discard</button><button>Save changes</button></div>
 </form>{SETTINGS_JS}"""
 
@@ -714,10 +717,6 @@ def navigation(tabs, group):
             tooltip = html.escape(PAGE_DESCRIPTIONS.get(key, label))
             links.append(f"<a class=tab title='{tooltip}' href='{url}'{current}>{icon(key)}<span>{label}{count}</span></a>")
     return "".join(links)
-
-
-THEME = """<select id=theme aria-label="Color theme"><option value=system>System</option>
-<option value=light>Light</option><option value=dark>Dark</option></select>"""
 
 
 def activity_html(sessions):
@@ -1023,7 +1022,7 @@ Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></detail
     tally = (f"<span class=tally> ({n}{' safe to remove' if group == 'worktrees' else ''})</span>"
              if group in ("prs", "worktrees", "today") and isinstance(n, int) else "")
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
-<button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}{THEME}</header>
+<button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}</header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{page_version}'>
 <button id=menu aria-controls=links aria-label="Toggle navigation">{icon("menu")}</button><div id=links data-available='{available}'>{nav}</div></nav>
 <div id=nav-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Sidebar width"
@@ -1041,7 +1040,7 @@ Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></detail
  aria-controls=preview aria-valuemin=36 aria-valuemax=60 aria-valuenow=46></div>
 <aside id=preview hidden aria-label="Session details"><div class=preview-head><a id=full>Full transcript ↗</a>
 <button id=previous class=alt>Previous</button><button id=next class=alt>Next</button><button id=close-preview class=alt>Close</button></div><div id=conversation></div></aside></div></section></div>
-{SEARCH}{THEME_JS}<script>{JS}</script>{COLLAPSE[1]}"""
+{SEARCH}<script>{JS}</script>{COLLAPSE[1]}"""
     return page("Settings" if group == "settings" else "Agent sessions", body)
 
 
