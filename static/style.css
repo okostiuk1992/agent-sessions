@@ -234,7 +234,8 @@ dialog::backdrop{background:#0d0e1777}
 .settings .card h2{font-size:17px}
 /* Settings rows: the name and one line of help on the left, the control on the right, a rule between rows. */
 .choices{display:grid;gap:12px}.choices>h2{margin:0}
-.choices>h3{margin:12px 0 0;font-size:13px;color:var(--muted);border-bottom:1px solid var(--border);padding-bottom:6px}
+/* A group heading stands apart by space, not by a rule: the rules divide the rows of one group. */
+.choices>h3{margin:8px 0 0;font-size:15px;font-weight:700;color:var(--ink)}.choice-row+h3{margin-top:20px}
 .choice-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 24px;align-items:start}
 .choice-row.field-row{grid-template-columns:minmax(0,1fr) minmax(0,22rem)}
 .choice-row+.choice-row,.choice-row+.state,.state+.choice-row{border-top:1px solid var(--border);padding-top:12px}
