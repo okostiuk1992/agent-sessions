@@ -869,12 +869,12 @@ def work_projects(s):
 
 
 def rank_projects(sessions):
-    """Every project the chats belong to, newest activity first."""
+    """Every project the chats belong to with the time of its last activity, newest first."""
     latest = {}
     for s in sessions:
         for name in projects_of_chat(s):
             latest[name] = max(latest.get(name, 0), s["ts"])
-    return sorted(latest, key=latest.get, reverse=True)
+    return dict(sorted(latest.items(), key=lambda item: item[1], reverse=True))
 
 
 def filter_prs(prs, project):

@@ -11,7 +11,17 @@ table.prs th:nth-child(2){width:45%}table.prs th:nth-child(3){width:130px}table.
 .proj h3 .muted{font-weight:400}details[data-key=work] .proj>summary{border-left-color:var(--pink)}
 details[data-key=review]>summary h2{color:var(--green)}details[data-key=review] .proj>summary{border-left-color:var(--green)}.review{color:var(--green);margin-right:8px}.proj thead th{padding:0;height:0;font-size:0;line-height:0;border:0}.proj+.proj{margin-top:4px}
 .top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}.top h1{margin:0}
-#proj{background:var(--panel);color:inherit;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;max-width:100%}
+#proj{background:var(--panel);color:inherit;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;max-width:100%;display:flex;justify-content:space-between;gap:8px;text-align:start}
+#proj::after{content:"▾" / "";color:var(--muted)}#proj-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* The project list opens below its button. Without anchor positioning, the browser centers it. */
+#proj-list{width:min(26rem,calc(100vw - 16px));max-height:min(30rem,80dvh);overflow:auto;padding:8px;color:var(--ink);background:var(--panel);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgb(0 0 0 / .3)}
+@supports (position-area: block-end){#proj-list{inset:auto;margin:4px 0 0;position-area:block-end span-inline-start;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline}}
+#proj-search{width:100%;margin-bottom:6px}#proj-links{display:grid;gap:2px}
+.project-row{display:grid;gap:2px;padding:8px 10px;border-radius:6px;background:none;color:inherit;text-align:start;font-weight:600}
+.project-row:hover,.project-row:focus-visible{background:var(--tint);filter:none}
+.project-row[aria-current] span::before{content:"✓ " / "";color:var(--link)}
+.project-row small{font-weight:400;color:var(--muted);overflow-wrap:anywhere}
 .badge{display:inline-block;min-width:18px;padding:0 6px;border-radius:999px;font-size:12px;font-weight:600;line-height:18px;text-align:center;color:var(--bg)}
 .b-waiting{background:var(--amber)}.b-review{background:var(--green)}
 h2{font-size:15px;margin:0;display:inline}summary{cursor:pointer;padding:16px 0 6px;list-style:none}summary::before{content:"▸";display:inline-block;width:16px;color:var(--muted);transition:transform .15s}

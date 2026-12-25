@@ -970,15 +970,14 @@ def index_page(group, project="", qs=None):
                   f" <a href=# data-reset>Show all projects</a></p>")
     elif bare:
         groups = "<p class=empty>" + (groups.removeprefix("<p class=muted>") or f"No {EMPTY_FILTERED[group]}.</p>")
-    # The 5 most recent projects (and the chosen one); "More projects…" reveals the rest.
-    shown_projects = [n for i, n in enumerate(all_projects) if i < 5 or n == project]
-    option = lambda name: f"<option value='{html.escape(name, quote=True)}'{' selected' if name == project else ''}>{html.escape(_labels[name])}</option>"
-    options = "".join(option(n) for n in shown_projects)
-    more = [(n, _labels[n]) for n in all_projects if n not in shown_projects]
-    if more:
-        options += f"<option value=__more>More projects… ({len(more)})</option>"
-    picker = (f"<select id=proj aria-label=Project title='Show only this project, on every tab' data-more='{html.escape(json.dumps(more), quote=True)}'>"
-              f"<option value=''>All projects</option>{options}</select>")
+    # Every project by last activity. The page script builds the rows when the list opens.
+    listed = [(n, _labels[n], int(ts)) for n, ts in all_projects.items()]
+    picker = (f"<button id=proj type=button class=alt popovertarget=proj-list value='{html.escape(project, quote=True)}'"
+              f" title='Show only this project, on every tab'><span class=visually-hidden>Project: </span>"
+              f"<span id=proj-name>{html.escape(_labels[project]) if project else 'All projects'}</span></button>"
+              f"<div id=proj-list popover=auto data-projects='{html.escape(json.dumps(listed), quote=True)}'>"
+              "<input id=proj-search type=search aria-label='Find a project' placeholder='Find a project' autocomplete=off>"
+              "<nav id=proj-links aria-label=Projects></nav></div>")
     # Tokens used today per harness, by the chats on the page (archived ones too): their cost is spent either way.
     today = {name: sum(s["tokens_today"][0] for s in everything if s["tool"] == tool) for tool, name in HARNESSES.items()}
     usage = " · ".join(f"{name} {_count(n)}" for name, n in today.items() if n)

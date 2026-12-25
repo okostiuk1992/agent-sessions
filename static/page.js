@@ -1,10 +1,64 @@
 const q=document.getElementById('q');
 const proj=document.getElementById('proj');
 // The project choice is kept in a cookie, so every tab and refresh uses it.
-proj.addEventListener('change',()=>{
-if(proj.value==='__more'){const m=proj.querySelector('[value=__more]');for(const [v,l] of JSON.parse(proj.dataset.more))proj.add(new Option(l,v),m);m.remove();
-proj.value=document.cookie.match(/project=([^;]*)/)?decodeURIComponent(RegExp.$1):'';try{proj.showPicker();}catch(e){}return;}
-document.cookie='project='+encodeURIComponent(proj.value)+';path=/;max-age=31536000;samesite=strict';location.reload();});
+function chooseProject(path) {
+  document.cookie='project='+encodeURIComponent(path)+';path=/;max-age=31536000;samesite=strict';
+  location.reload();
+}
+const projectList = document.getElementById('proj-list'), projectSearch = document.getElementById('proj-search');
+const projectLinks = document.getElementById('proj-links'), projectName = document.getElementById('proj-name');
+function allProjectOptions() {
+  return [['','All projects'], ...JSON.parse(projectList.dataset.projects)];
+}
+// The rows are built when the list opens and when the search changes, so a refresh
+// never moves them while the user picks a project.
+function paintProjectRows() {
+  const query = projectSearch.value.trim().toLowerCase();
+  const shown = allProjectOptions().filter(([path,name]) => query ? (name+' '+path).toLowerCase().includes(query) && path : true);
+  projectLinks.replaceChildren(...shown.map(([path,name,ts]) => {
+    const row = document.createElement('button'), title = document.createElement('span');
+    row.type = 'button';
+    row.className = 'project-row';
+    row.value = path;
+    if (path === proj.value) row.setAttribute('aria-current','true');
+    title.textContent = name;
+    row.append(title);
+    if (path) {
+      const detail = document.createElement('small'), mins = Math.floor((Date.now()/1000 - ts)/60);
+      const age = mins < 1 ? 'just now' : mins < 60 ? mins+' min ago' : mins < 1440 ? Math.floor(mins/60)+' h ago' : Math.floor(mins/1440)+' d ago';
+      detail.textContent = path+' · '+age;
+      row.append(detail);
+    }
+    return row;
+  }));
+  if (!shown.length) {
+    const none = document.createElement('p');
+    none.className = 'muted';
+    none.textContent = 'No project matches.';
+    projectLinks.append(none);
+  }
+}
+projectList.addEventListener('toggle', event => {
+  if (event.newState !== 'open') return;
+  projectSearch.value = '';
+  paintProjectRows();
+  // On a touch screen, the focus would raise the keyboard over the list.
+  if (matchMedia('(pointer: fine)').matches) projectSearch.focus();
+});
+projectSearch.addEventListener('input', paintProjectRows);
+projectLinks.addEventListener('click', event => {
+  const row = event.target.closest('button');
+  if (row) chooseProject(row.value);
+});
+// Enter in the search opens the first match. The arrow keys move between the rows.
+projectList.addEventListener('keydown', event => {
+  const rows = [...projectLinks.querySelectorAll('button')];
+  if (event.key === 'Enter' && event.target === projectSearch && projectSearch.value.trim()) rows[0]?.click();
+  if (!['ArrowDown','ArrowUp'].includes(event.key)) return;
+  event.preventDefault();
+  const next = rows.indexOf(document.activeElement) + (event.key === 'ArrowDown' ? 1 : -1);
+  (next < 0 ? projectSearch : rows[Math.min(next, rows.length-1)] || projectSearch).focus();
+});
 const byId = id => document.getElementById(id);
 const narrow = matchMedia('(max-width: 900px)');
 function showMenu(expanded) {
@@ -147,7 +201,7 @@ function setupViews() {
   const storageKey = 'filters:'+proj.value, lastKey = 'last-view:'+proj.value;
   const sort = byId('sort-order'), modal = byId('view-dialog'), name = byId('name');
   const info = byId('save-info'), undo = byId('undo-view'), error = byId('view-error');
-  const scope = proj.selectedOptions[0].text;
+  const scope = projectName.textContent;
   byId('view-scope').textContent = scope+' · This browser';
   byId('view-location').textContent = 'Available in '+scope+' on this browser.';
   let entries = stored(localStorage,storageKey,[]);
@@ -394,10 +448,8 @@ function updateList(page) {
   }
   const picker = page.getElementById('proj');
   if (picker.value !== proj.value) { location.reload(); return; }
-  if (focused !== proj && !proj.isEqualNode(picker)) {
-    proj.dataset.more = picker.dataset.more;
-    proj.replaceChildren(...picker.childNodes);
-  }
+  projectName.textContent = page.getElementById('proj-name').textContent;
+  projectList.dataset.projects = page.getElementById('proj-list').dataset.projects;
   updateFilters();
   restoreGroups();
   filter();
@@ -586,7 +638,7 @@ async function quickSearch() {
       const link = row.querySelector('.latest');
       entries.push([row.dataset.agent,link.textContent,link.href,row.dataset.search]);
     }
-    note = 'Sessions in '+proj.selectedOptions[0].text;
+    note = 'Sessions in '+projectName.textContent;
   } catch { note = 'Could not load sessions'; }
   if (quick.oninput === paint) paint();
 }
@@ -849,12 +901,6 @@ if(byId('sort-order')) {
     const current=links.indexOf(document.activeElement.closest('[data-session]')?.querySelector('.latest'));
     links[current<0?0:(current+step+links.length)%links.length]?.focus();
   });
-}
-
-function allProjectOptions() {
-  const projects = [...proj.options].filter(o => o.value !== '__more').map(o => [o.value,o.text]);
-  if (proj.querySelector('[value=__more]')) projects.push(...JSON.parse(proj.dataset.more));
-  return projects;
 }
 
 if (group === 'review') setupReviewQueue();

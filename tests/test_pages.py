@@ -1,7 +1,9 @@
 """Rendered pages: every tab, a chat and a sub-agent, on fixed sample data.
 Run: python3 -m unittest discover tests"""
+import html
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -341,6 +343,15 @@ class Pages(unittest.TestCase):
         self.assertIn("No chats ready for review for", page)
         self.assertIn("Show all projects", page)
         self.assertNotIn("ready one", page)
+
+    def test_project_picker_lists_every_project(self):
+        page = self.tab("all", "/nowhere/web")
+        self.assertIn("<button id=proj type=button class=alt popovertarget=proj-list value='/nowhere/web'", page)
+        self.assertIn("<span id=proj-name>web</span>", page)
+        listed = json.loads(html.unescape(re.search(r"data-projects='([^']*)'", page)[1]))
+        self.assertIn("/nowhere/web", [path for path, _, _ in listed])
+        self.assertEqual(listed, sorted(listed, key=lambda row: row[2], reverse=True))
+        self.assertNotIn("More projects", page)
 
     def test_transcript_includes_session_context(self):
         self.assertIn("Which repo?", check(self, web.session_page(SAMPLE[2])))
