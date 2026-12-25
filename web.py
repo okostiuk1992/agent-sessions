@@ -625,7 +625,7 @@ def settings_html(qs):
 {_setting_row("Notifications", "Keep a tab open to receive alerts. Select an alert to open its session or pull request.", browser)}
 <p id=bn-state class=state>Off in this browser.</p>
 {_setting_row("Test", "Show a test notification in this browser.", "<button type=button id=bn-test class=alt>Show a test</button>")}</section>
-<section class='card choices' id=appearance><h2>Appearance</h2>
+<section class='card choices' id=appearance><h2 class=visually-hidden>Appearance</h2>
 {_setting_row("Theme", "The colors of every page in this browser. System follows the setting of this device.", theme)}</section>
 </div>
 <form method=post action=/settings class=settings id=settings>
@@ -633,11 +633,11 @@ def settings_html(qs):
 {alert_rows}
 <p class='muted small'>This browser saves its choices immediately. Select Save changes for Mac and phone settings.
 <a href=#phone class=phone-hint>Set a topic to turn on phone alerts.</a></p></section>
-<section class='card choices' id=mac><h2>This Mac</h2>
+<section class='card choices' id=mac><h2 class=visually-hidden>This Mac</h2>
 {_setting_row("Notifications", MAC_SHOWN_BY[mac_app_status()], _switch_segments("Notifications on this Mac", "mac_on", mac.get("off") is not True))}
 {_setting_row("Sound", "Play a sound with each notification.", _switch_segments("Sound", "mac_sound", mac.get("sound") is not False))}
 {_setting_row("Test", "Save the settings and show a test notification on this Mac.", "<button formaction=/settings/test/mac class=alt>Save and show a test</button>")}</section>
-<section class='card choices' id=startup><h2>Startup</h2>
+<section class='card choices' id=startup><h2 class=visually-hidden>Startup</h2>
 {_setting_row("Start at login", "Start this page when you log in. macOS restarts the server after a crash. Use sessions-stop to stop it.",
               _switch_segments("Start at login", "login_start", startup["login"]))}
 {_setting_row("Menu bar icon", "The icon shows waiting sessions and review requests. The first build can take a minute.",
