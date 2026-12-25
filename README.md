@@ -94,7 +94,7 @@ Settings can also turn on **browser notifications**: while a tab of the page is 
 
 ## Working on it
 
-See `CLAUDE.md`: where each harness keeps its data, the module layout, and the rules the page uses. Tests: `python3 -m unittest discover tests` (also run on every push). The server reloads itself when code changes.
+See `CLAUDE.md` for the module layout and the code rules, [docs/data-sources.md](docs/data-sources.md) for where each harness keeps its data, and [docs/how-it-works.md](docs/how-it-works.md) for how the page works. Tests: `python3 -m unittest discover tests` (also run on every push). The server reloads itself when code changes.
 
 ## Review a session with MemConstruct
 
