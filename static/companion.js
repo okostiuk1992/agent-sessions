@@ -167,6 +167,8 @@
         catch { /* The current page can use the grant without browser storage. */ }
       }
     }
+    // A page that MemConstruct did not open has no key and no ticket: the server would refuse each poll.
+    if (!access && !ticket) return;
     await refresh();
     setInterval(refresh, 12000);
   }
