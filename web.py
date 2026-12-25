@@ -578,6 +578,23 @@ def settings_page(qs, project=""):
     return index_page("settings", project, qs)
 
 
+def _segments(title, name, options, selected, form=""):
+    """A small fixed choice: radio inputs drawn as one row of buttons. options: (value, id, text)."""
+    labels = "".join(f"<label><input type=radio name={name} value='{v}'{f' id={id_}' if id_ else ''}{form}{' checked' if v == selected else ''}>"
+                     f"<span>{text}</span></label>" for v, id_, text in options)
+    return f"<fieldset class=segments><legend class=visually-hidden>{title}</legend>{labels}</fieldset>"
+
+
+def _switch_segments(title, name, flag):
+    """On or Off. Off has an empty value, which a form post leaves out, as an unchecked checkbox did."""
+    return _segments(title, name, (("1", "", "On"), ("", "", "Off")), "1" if flag else "")
+
+
+def _setting_row(title, text, control, kind=""):
+    """One setting: its name and what it does on the left, its control on the right."""
+    return f"<div class='choice-row {kind}'><div><strong>{title}</strong><p class=muted>{text}</p></div>{control}</div>"
+
+
 def settings_html(qs):
     """Settings: where each kind of alert goes (this Mac, this browser, your phone), and each channel's own options."""
     mac, phone, startup = read_mac_settings(), read_phone_settings(), read_startup()
@@ -589,63 +606,60 @@ def settings_html(qs):
     topic, server = phone.get("topic", ""), phone.get("server", "https://ntfy.sh")
     tone, text = (("warn", qs["error"]) if qs.get("error") else next((SETTINGS_NOTES[k] for k in SETTINGS_NOTES if qs.get(k)), ("", "")))
     note = f"<p class='toast {tone}' role=status>{html.escape(text)}</p>" if text else ""
-    chip = lambda ok, yes, no: f"<span class='chip {'on' if ok else 'off'}'>{yes if ok else no}</span>"
-    rows = "".join(
-        f"<tr><th scope=row><b>{label}</b><span class=muted>{help_}</span></th>"
-        f"<td><input type=checkbox switch name=mac_kinds value={k}{on(k in mac_kinds)} aria-label='{label}: on this Mac'></td>"
-        f"<td><input type=checkbox switch class=bn-kind value={k} aria-label='{label}: in this browser'></td>"
-        f"<td><input type=checkbox switch name=phone_kinds value={k}{on(k in phone_kinds)} aria-label='{label}: on your phone'></td></tr>"
+    alert_rows = "".join(_setting_row(label, help_, (
+        f"<fieldset class='segments many'><legend class=visually-hidden>{label}: send to</legend>"
+        f"<label><input type=checkbox name=mac_kinds value={k}{on(k in mac_kinds)}><span>Mac</span></label>"
+        f"<label><input type=checkbox class=bn-kind value={k}><span>Browser</span></label>"
+        f"<label class=to-phone><input type=checkbox name=phone_kinds value={k}{on(k in phone_kinds)}><span>Phone</span></label></fieldset>"))
         for k, (label, help_) in KIND_LABELS.items())
+    # The browser choice is kept in this browser, so its inputs stay out of the form (form=bn names no form).
+    browser = _segments("Notifications in this browser", "bn", (("on", "bn-on", "On"), ("off", "bn-off", "Off")), "off", " form=bn")
+    remove_token = _setting_row("Saved token", "Remove removes the saved token when you save.", _segments(
+        "Saved token", "clear_token", (("", "", "Keep"), ("1", "", "Remove")), "")) if phone.get("token") else ""
+    token_hint = "Saved: leave empty to keep" if phone.get("token") else "Only for a server with access control"
     return f"""<p class=muted>Choose which events need your attention and where to receive alerts.</p>
 <nav class=settings-nav aria-label="Settings sections"><a href=#alerts>Alerts</a><a href=#mac>This Mac</a>
 <a href=#startup>Startup</a><a href=#browser>Browser</a><a href=#phone>Phone</a></nav>{note}
 <form method=post action=/settings class=settings id=settings>
-<section class=card id=alerts>
-<h2>Where alerts go</h2>
-<table class=matrix><thead><tr><th scope=col>Alert</th>
-<th scope=col>Mac {chip(mac.get("off") is not True, "On", "Off")}</th>
-<th scope=col>Browser <span class='chip off' id=bn-chip>Off</span></th>
-<th scope=col>Phone {chip(bool(topic), "On", "Not set up")}</th></tr></thead>
-<tbody>{rows}</tbody></table>
-<p class='muted small'>This browser saves its switches immediately. Select Save changes for Mac and phone settings.</p>
-</section>
-<div class=cards>
-<section class=card id=mac><h2>This Mac</h2>
-<label class=line><input type=checkbox switch name=mac_on value=1{on(mac.get("off") is not True)}> Show notifications</label>
-<label class=line><input type=checkbox switch name=mac_sound value=1{on(mac.get("sound") is not False)}> Play a sound</label>
-<p class='muted small'>{MAC_SHOWN_BY[mac_app_status()]}</p>
-<div class=actions><button formaction=/settings/test/mac class=alt>Save and show a test</button></div></section>
-<section class=card id=startup><h2>Startup</h2>
-<label class=line><input type=checkbox switch name=login_start value=1{on(startup["login"])}> Start this page when you log in</label>
-<p class='muted small'>macOS restarts the server after a crash. Use sessions-stop to stop it.</p>
-<label class=line><input type=checkbox switch name=menu_bar value=1{on(startup["tray"])}> Show an icon in the menu bar</label>
-<p class='muted small'>The icon shows waiting sessions and review requests. The first build can take a minute.</p></section>
-<section class=card id=browser><h2>This browser</h2>
-<p class=muted>Keep a tab open to receive alerts. Select an alert to open its session or pull request.</p>
+<section class='card choices' id=alerts><h2>Where alerts go</h2>
+{alert_rows}
+<p class='muted small'>This browser saves its choices immediately. Select Save changes for Mac and phone settings.</p></section>
+<section class='card choices' id=mac><h2>This Mac</h2>
+{_setting_row("Notifications", MAC_SHOWN_BY[mac_app_status()], _switch_segments("Notifications on this Mac", "mac_on", mac.get("off") is not True))}
+{_setting_row("Sound", "Play a sound with each notification.", _switch_segments("Sound", "mac_sound", mac.get("sound") is not False))}
+{_setting_row("Test", "Save the settings and show a test notification on this Mac.", "<button formaction=/settings/test/mac class=alt>Save and show a test</button>")}</section>
+<section class='card choices' id=startup><h2>Startup</h2>
+{_setting_row("Start at login", "Start this page when you log in. macOS restarts the server after a crash. Use sessions-stop to stop it.",
+              _switch_segments("Start at login", "login_start", startup["login"]))}
+{_setting_row("Menu bar icon", "The icon shows waiting sessions and review requests. The first build can take a minute.",
+              _switch_segments("Menu bar icon", "menu_bar", startup["tray"]))}</section>
+<section class='card choices' id=browser><h2>This browser <span class='chip off' id=bn-chip>Off</span></h2>
+{_setting_row("Notifications", "Keep a tab open to receive alerts. Select an alert to open its session or pull request.", browser)}
 <p id=bn-state class=state>Off in this browser.</p>
-<div class=actions><button type=button id=bn-on>Turn on</button><button type=button id=bn-off class=alt>Turn off</button>
-<button type=button id=bn-test class=alt>Show a test</button></div></section>
-<section class='card wide' id=phone><h2>Your phone <span class=muted>through <a href=https://ntfy.sh target=_blank rel=noopener>ntfy</a></span></h2>
-<label class=field>Topic <span class=row><input name=topic id=topic value='{value(topic)}' placeholder='Empty: phone alerts off' pattern='[A-Za-z0-9_\\-]{{1,64}}' autocomplete=off spellcheck=false>
-<button type=button class=alt id=new-topic>New random topic</button><button type=button class=alt id=copy-topic>Copy</button></span></label>
-<p class='muted small'>Subscribe to this topic in the ntfy app. Anyone who knows the topic can read alerts on a public server. Use a long, random topic.</p>
-<div class=two>
-<label class=field>Server <input name=server value='{value(server)}' inputmode=url spellcheck=false></label>
-<label class=field>Access token <input type=password name=token autocomplete=off placeholder='{"Saved: leave empty to keep" if phone.get("token") else "Only for a server with access control"}'></label>
-</div>
-{"<label class=line><input type=checkbox switch name=clear_token value=1> Remove the saved token</label>" if phone.get("token") else ""}
-<fieldset><legend>Each alert says</legend>
-<label class=line><input type=radio name=detail value=brief{on(not phone.get("full"))}> The kind and project: “Waiting for you · project”</label>
-<label class=line><input type=radio name=detail value=full{on(phone.get("full"))}> Also the prompt or pull request title <span class=muted>(they pass through the ntfy server)</span></label></fieldset>
-<fieldset><legend>Quiet hours</legend>
-<label class=line><input type=checkbox switch name=quiet_on value=1{on(quiet)}> Hold alerts from
-<input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}' aria-label='Quiet from'> to
-<input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}' aria-label='Quiet until'>, then send one summary</label></fieldset>
-<div class=actions><button formaction=/settings/test/phone class=alt>Save and send a test</button></div></section>
-</div>
+{_setting_row("Test", "Show a test notification in this browser.", "<button type=button id=bn-test class=alt>Show a test</button>")}</section>
+<section class='card choices' id=phone><h2>Your phone <span class=muted>through <a href=https://ntfy.sh target=_blank rel=noopener>ntfy</a></span>
+<span class='chip {"on" if topic else "off"}'>{"On" if topic else "Not set up"}</span></h2>
+<h3>Connection</h3>
+{_setting_row("Topic", "Subscribe to this topic in the ntfy app. Anyone who knows the topic can read alerts on a public server. Use a long, random topic.",
+              f"<div class=topic><input name=topic id=topic aria-label=Topic value='{value(topic)}' placeholder='Empty: phone alerts off'"
+              " pattern='[A-Za-z0-9_\\-]{1,64}' autocomplete=off spellcheck=false>"
+              "<button type=button class=alt id=new-topic>New random topic</button><button type=button class=alt id=copy-topic>Copy</button></div>", "field-row")}
+{_setting_row("Server", "The ntfy server that receives the alerts.",
+              f"<input name=server aria-label=Server value='{value(server)}' inputmode=url spellcheck=false>", "field-row")}
+{_setting_row("Access token", "Only a server with access control needs a token. The page never shows a saved token.",
+              f"<input type=password name=token aria-label='Access token' autocomplete=off placeholder='{token_hint}'>", "field-row")}
+{remove_token}
+<h3>Content</h3>
+{_setting_row("Detail", "Brief gives the kind and project: “Waiting for you · project”. Full adds the prompt or pull request title, which pass through the ntfy server.",
+              _segments("Detail", "detail", (("brief", "", "Brief"), ("full", "", "Full")), "full" if phone.get("full") else "brief"))}
+<h3>Quiet hours</h3>
+{_setting_row("Hold alerts", "Hold the alerts during the quiet hours, then send one summary.", _switch_segments("Hold alerts", "quiet_on", quiet))}
+{_setting_row("Hours", "The start and the end of the quiet hours.",
+              f"<div class=hours><input type=time name=quiet_start value='{value(quiet[0] if quiet else "22:00")}' aria-label='Quiet from'> to "
+              f"<input type=time name=quiet_end value='{value(quiet[1] if quiet else "08:00")}' aria-label='Quiet until'></div>")}
+{_setting_row("Test", "Save the settings and send a test alert to your phone.", "<button formaction=/settings/test/phone class=alt>Save and send a test</button>")}</section>
 <div class=savebar id=savebar hidden><span>Unsaved changes</span><button type=button class=alt id=discard>Discard</button><button>Save changes</button></div>
 </form>{SETTINGS_JS}"""
-
 
 ICONS = {
     "activity": "M4 5h2m4 0h10M4 12h2m4 0h10M4 19h2m4 0h10",

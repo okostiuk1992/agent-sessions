@@ -324,6 +324,9 @@ class Pages(unittest.TestCase):
         page = check(self, web.settings_page({"saved": "1"}))
         self.assertIn("value='agent-x1'", page)
         self.assertIn("class=bn-kind value=wait", page)
+        self.assertEqual(page.count("<div class='choice-row "), 7 + 3 + 2 + 2 + 8)  # alerts, Mac, startup, browser, phone with a saved token
+        self.assertIn("<input type=radio name=quiet_on value=''  checked><span>Off</span>".replace("  ", " "), page)
+        self.assertNotIn("switch", page.split("id=settings")[1].split("</form>")[0])
         self.assertIn("Saved.", page)
         self.assertIn("href='/settings' aria-current=page", page)  # inside the shared shell, with the sidebar
         self.assertLess(page.index("id=settings"), page.index("id=results"))  # outside what a live update replaces
