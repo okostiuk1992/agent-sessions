@@ -132,10 +132,15 @@ def shell_writes(command, cwd):
         return set()
     lead = re.match(r"\s*cd\s+(['\"]?)([^'\"\s&;]+)\1\s*&&", command)
     base = os.path.expanduser(lead.group(2)) if lead else cwd or HOME
-    names = set(_PY_WRITE.findall(command)) | set(_TEE.findall(command)) | set(_SED.findall(command))
+    # Most commands write nothing: a plain search first, as these patterns are slow over long scripts.
+    names = set(_TEE.findall(command)) if "tee" in command else set()
+    if "sed" in command:
+        names |= set(_SED.findall(command))
     names |= {m for m in _REDIRECT.findall(command) if not m.startswith("/dev/")}
-    variables = dict(_PY_PATH.findall(command))
-    names |= {variables[v] for v in re.findall(r"(\w+)\.write_(?:text|bytes)\(", command) if v in variables}
+    if ".write_" in command:
+        names |= set(_PY_WRITE.findall(command))
+        variables = dict(_PY_PATH.findall(command))
+        names |= {variables[v] for v in re.findall(r"(\w+)\.write_(?:text|bytes)\(", command) if v in variables}
     return {os.path.normpath(os.path.join(base, os.path.expanduser(n))) for n in names if "$" not in n and "*" not in n}
 
 

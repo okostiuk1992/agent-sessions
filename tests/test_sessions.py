@@ -1,5 +1,6 @@
 """Run: python3 -m unittest discover tests"""
 import errno
+import io
 import json
 import os
 import subprocess
@@ -7,8 +8,10 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -207,6 +210,20 @@ class RepositoryCache(unittest.TestCase):
             self.assertIsNone(repos.repo_state(self.folders[1]))
         self.assertEqual(repos.GIT_FAILURES, failures)
 
+    def test_repository_deleted_after_its_status_was_read(self):
+        """The Today, Worktrees and pull request views ask git about a repository whose kept status is still fresh."""
+        email = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.email", "GIT_CONFIG_VALUE_0": "t@example.org"}
+        patch.dict(os.environ, email).start()  # without an email, commits_today never reaches git log
+        for read in (repos.worktrees, repos.commits_today, repos.github_repos.__wrapped__):
+            with self.subTest(read=read.__name__):
+                folder = os.path.realpath(tempfile.mkdtemp(dir=TMP.name))
+                subprocess.run(["git", "init", "-q", folder], check=True)
+                self.assertTrue(repos.repo_state(folder))
+                os.rename(os.path.join(folder, ".git"), os.path.join(folder, "old-git"))
+                failures = dict(repos.GIT_FAILURES)
+                self.assertFalse(read(folder))
+                self.assertEqual(repos.GIT_FAILURES, failures)
+
     def test_threads_share_one_read(self):
         real = repos._git
 
@@ -263,6 +280,32 @@ class Snapshot(unittest.TestCase):
         with patch.object(state, "all_sessions", side_effect=OSError):
             self.assertRaises(OSError, state.snapshot)
         self.assertEqual(state.snapshot(), [1])
+
+
+class Log(unittest.TestCase):
+    def test_every_line_starts_with_the_time(self):
+        out = io.StringIO()
+        log = sessions.StampedLog(out)
+        print("watch:", OSError("two\nlines"), file=log)
+        try:
+            raise ValueError("bad")
+        except ValueError:
+            traceback.print_exc(file=log)
+        lines = out.getvalue().splitlines()
+        self.assertEqual([line[20:] for line in lines[:3]], ["watch: two", "lines", "Traceback (most recent call last):"])
+        self.assertEqual(lines[-1][20:], "ValueError: bad")
+        for line in lines:
+            datetime.strptime(line[:20], "%Y-%m-%d %H:%M:%S ")
+
+    def test_threads_do_not_mix_their_lines(self):
+        out = io.StringIO()
+        log = sessions.StampedLog(out)
+        log.write("watch:")  # print writes its arguments one by one
+        other = threading.Thread(target=print, args=("Traceback",), kwargs={"file": log})
+        other.start()
+        other.join()
+        log.write(" failed\n")
+        self.assertEqual([line[20:] for line in out.getvalue().splitlines()], ["Traceback", "watch: failed"])
 
 
 class Stop(BaseException):

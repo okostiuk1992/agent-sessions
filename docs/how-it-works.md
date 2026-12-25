@@ -7,6 +7,7 @@ What the page does and why. Update the section when the behavior changes.
 - The server listens on 127.0.0.1 and answers only requests whose `Host` is `127.0.0.1` or `localhost` with its port (`Handler._refuse_foreign_host`, against DNS rebinding: the pages hold transcripts); a POST also needs the page's own `Origin`.
 - A watcher thread rebuilds `snapshot()` every 5 s and sends notifications; another refreshes pull requests every 30 s, so slow `gh` calls never hold the chats up. Pages read the snapshot and do not rescan; an open page polls `/version` (a digest of what it shows; `?tool=…&id=…` for one chat's page) every 2 s and reloads only when it changes.
 - One scan runs at a time (`state.snapshot`): requests that arrive before the first scan ends share it, and a refresh starts its own after the running one. `repos.repo_state` keeps git status for 60 s (`GIT_TTL`) per repository, and one thread reads it at a time. Overlapping scans once used up the server's 256 open files.
+- Each line the running server writes to `server.log`, tracebacks included, starts with the local time (`sessions.StampedLog`). Commands it starts and errors before it starts write plain lines.
 
 ## Chat status
 

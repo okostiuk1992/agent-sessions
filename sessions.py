@@ -4,18 +4,36 @@
 Run: python3 sessions.py   then open http://127.0.0.1:7340
 "Open" starts the session again in Terminal with its own tool, in its folder.
 """
+import io
 import os
 import signal
 import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from http.server import ThreadingHTTPServer
 
 from common import PORT
 import memc
 from state import snapshot, watch_for_waiting, watch_prs
 from web import Handler, STATIC
+
+
+class StampedLog(io.TextIOBase):
+    """Starts each line with the local time: what is printed, and the tracebacks Python writes itself."""
+
+    def __init__(self, stream):
+        self.stream, self.partial = stream, threading.local()  # each thread's unfinished line
+        self.writing = threading.Lock()  # text streams are not safe to share between threads
+
+    def write(self, text):
+        *lines, self.partial.text = (getattr(self.partial, "text", "") + text).split("\n")
+        if lines:
+            with self.writing:
+                self.stream.write("".join(f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}\n" for line in lines))
+                self.stream.flush()  # server.log is a file: unflushed lines would come late and out of order
+        return len(text)
 
 
 def reload_on_change():
@@ -51,6 +69,7 @@ def reload_on_change():
 
 
 if __name__ == "__main__":
+    sys.stdout = sys.stderr = StampedLog(sys.stderr)
     # A stop (sessions-stop, or logging out) exits with status 0, so the login LaunchAgent restarts the page only after a crash.
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
     threading.Thread(target=watch_for_waiting, daemon=True).start()

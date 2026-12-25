@@ -124,7 +124,7 @@ def github_repos(project):
     """The GitHub repositories ("owner/repo", lowercased) a project's git
     remotes point at. SSH host aliases such as github.com-work count."""
     folder = os.path.expanduser(project)
-    remotes = _git(folder, "remote", "-v") if repo_state(folder) else None  # a chat's folder need not be a repository
+    remotes = _git(folder, "remote", "-v") if repository_root(folder) else None  # a chat's folder need not be a repository
     return {m.lower() for m in REMOTE_REPO.findall(remotes or "")}
 
 
@@ -140,7 +140,7 @@ def commits_today(folder):
     if hit and hit[1] == day and time.time() - hit[0] < GIT_TTL:
         return hit[2]
     commits = []
-    email = (_git(folder, "config", "user.email", expected=True) or "").strip() if repo_state(folder) else ""  # git config finds the global email outside a repository too
+    email = (_git(folder, "config", "user.email", expected=True) or "").strip() if repository_root(folder) else ""  # git config finds the global email outside a repository too
     if email:
         log = _git(folder, "log", "--exclude=refs/stash", "--all", "--no-merges", f"--since={day}T00:00:00",
                    f"--author={email}", "--format=%h%x09%ct%x09%s") or ""
@@ -164,7 +164,7 @@ def worktrees(main):
     if hit and time.time() - hit[0] < GIT_TTL:
         return hit[1]
     found = []
-    listing = _git(main, "worktree", "list", "--porcelain") if repo_state(main) else ""  # a chat's folder need not be a repository
+    listing = _git(main, "worktree", "list", "--porcelain") if repository_root(main) else ""  # a chat's folder need not be a repository
     for block in (listing or "").split("\n\n"):
         fields = dict((line.split(" ", 1) + [""])[:2] for line in block.splitlines() if line)
         path = fields.get("worktree", "")
