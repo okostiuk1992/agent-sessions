@@ -1,13 +1,19 @@
 """Run: python3 -m unittest discover tests"""
+import errno
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-import alerts, common, github, harness, repos, startup, state, web  # noqa: E402
+import alerts, common, github, harness, repos, sessions, startup, state, web  # noqa: E402
 
 
 TMP = tempfile.TemporaryDirectory()
@@ -148,6 +154,184 @@ class GitChanges(unittest.TestCase):
         with patch.object(repos, "repository_root", return_value="/repo"), patch.object(repos, "_git", side_effect=[ "R  new\0original.py\0C  copy\0source.py\0 M next\0", "", "", "main"]):
             self.addCleanup(repos._git_cache.pop, "/repo", None)
             self.assertEqual(repos.repo_state("/repo")["dirty"], {"new", "copy", "next"})
+
+
+class RepositoryCache(unittest.TestCase):
+    def setUp(self):
+        self.root = os.path.realpath(tempfile.mkdtemp(dir=TMP.name))
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        self.folders = [os.path.join(self.root, name) for name in ("a", "b", "c")]
+        for folder in self.folders:
+            os.mkdir(folder)
+            open(os.path.join(folder, "new.py"), "w").close()
+        self.addCleanup(patch.stopall)
+        patch.dict(repos._git_cache, clear=True).start()
+        patch.dict(repos._roots, clear=True).start()
+        self.git = patch.object(repos, "_git", wraps=repos._git).start()
+
+    def count(self, command):
+        return sum(call.args[1] == command for call in self.git.call_args_list)
+
+    def test_folders_of_one_repository_share_its_status(self):
+        states = [repos.repo_state(folder) for folder in self.folders]
+        self.assertEqual(states[0]["dirty"], {"a/new.py", "b/new.py", "c/new.py"})
+        self.assertTrue(all(found is states[0] for found in states))
+        self.assertEqual(self.count("status"), 1)
+
+    def test_expired_status_is_read_again(self):
+        repos.repo_state(self.folders[0])
+        open(os.path.join(self.root, "later.py"), "w").close()
+        with patch.object(repos, "time", Mock(time=lambda: time.time() + repos.GIT_TTL + 1)):
+            self.assertIn("later.py", repos.repo_state(self.folders[0])["dirty"])
+        self.assertEqual(self.count("status"), 2)
+
+    def test_repository_created_inside_another(self):
+        self.assertEqual(repos.repo_state(self.folders[0])["root"], self.root)
+        subprocess.run(["git", "init", "-q", self.folders[0]], check=True)
+        with patch.object(repos, "time", Mock(time=lambda: time.time() + repos.GIT_TTL + 1)):
+            self.assertEqual(repos.repo_state(self.folders[0])["root"], self.folders[0])
+
+    def test_removed_repository_is_not_a_git_failure(self):
+        """A worktree keeps its .git file when its main repository is deleted. Its
+        status expires here while a folder looked up later is still fresh."""
+        clock = Mock(time=Mock(return_value=1000))
+        failures = dict(repos.GIT_FAILURES)
+        with patch.object(repos, "time", clock):
+            repos.repo_state(self.folders[0])
+            clock.time.return_value += repos.GIT_TTL - 10
+            self.assertTrue(repos.repo_state(self.folders[1]))
+            os.rename(os.path.join(self.root, ".git"), os.path.join(self.root, "old-git"))
+            with open(os.path.join(self.root, ".git"), "w") as f:
+                f.write(f"gitdir: {self.root}/deleted\n")
+            clock.time.return_value += 11
+            self.assertIsNone(repos.repo_state(self.folders[1]))
+        self.assertEqual(repos.GIT_FAILURES, failures)
+
+    def test_threads_share_one_read(self):
+        real = repos._git
+
+        def slow(*args, **kwargs):
+            time.sleep(0.02)
+            return real(*args, **kwargs)
+
+        with patch.object(repos, "_git", side_effect=slow) as git, ThreadPoolExecutor(6) as pool:
+            states = list(pool.map(repos.repo_state, self.folders * 2, timeout=10))
+        self.assertTrue(states[0] and all(found is states[0] for found in states))
+        self.assertEqual(sum(call.args[1] == "status" for call in git.call_args_list), 1)
+
+    def test_folder_that_became_a_repository(self):
+        plain = os.path.realpath(tempfile.mkdtemp(dir=TMP.name))
+        self.assertIsNone(repos.repo_state(plain))
+        subprocess.run(["git", "init", "-q", plain], check=True)
+        with patch.object(repos, "time", Mock(time=lambda: time.time() + repos.GIT_TTL + 1)):
+            self.assertEqual(repos.repo_state(plain)["root"], plain)
+
+
+class Snapshot(unittest.TestCase):
+    def setUp(self):
+        self.running = self.most = self.scans = 0
+        self.addCleanup(patch.stopall)
+        patch.object(state, "_snapshot", None).start()
+        patch.object(state, "all_sessions", self.scan).start()
+
+    def scan(self):
+        self.scans += 1
+        self.running += 1
+        self.most = max(self.most, self.running)
+        time.sleep(0.05)
+        self.running -= 1
+        return [self.scans]
+
+    def read_at_once(self, count, **kwargs):
+        found = []
+        threads = [threading.Thread(target=lambda: found.append(state.snapshot(**kwargs))) for _ in range(count)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return found
+
+    def test_requests_before_the_first_scan_ends_share_it(self):
+        self.assertEqual(self.read_at_once(8), [[1]] * 8)
+        self.assertEqual(self.scans, 1)
+
+    def test_refreshes_scan_one_at_a_time(self):
+        self.read_at_once(3, refresh=True)
+        self.assertEqual((self.scans, self.most), (3, 1))  # each needs a scan that began after its own change
+
+    def test_a_failed_scan_does_not_block_the_next(self):
+        with patch.object(state, "all_sessions", side_effect=OSError):
+            self.assertRaises(OSError, state.snapshot)
+        self.assertEqual(state.snapshot(), [1])
+
+
+class Stop(BaseException):
+    """Ends the endless reload loop."""
+
+
+class Reload(unittest.TestCase):
+    """The reload loop runs over a folder of its own; each step runs before one pass."""
+
+    def setUp(self):
+        self.here = tempfile.mkdtemp(dir=TMP.name)
+        self.static = os.path.join(self.here, "static")
+        os.mkdir(self.static)
+        self.code = os.path.join(self.here, "sessions.py")
+        self.write(self.code, 1)
+
+    def write(self, path, mtime):
+        open(path, "w").close()
+        os.utime(path, (mtime, mtime))
+
+    def run_loop(self, steps, checks=()):
+        steps = iter(steps)
+
+        def sleep(_):
+            step = next(steps, None)
+            if step is None:
+                raise Stop
+            step()
+
+        with (patch.object(sessions, "__file__", self.code), patch.object(sessions, "STATIC", self.static),
+              patch.object(sessions, "time", Mock(sleep=sleep)), patch("builtins.print"),
+              patch.object(sessions.subprocess, "run", side_effect=list(checks)) as check,
+              patch.object(sessions.os, "execv", side_effect=Stop) as restart):
+            self.assertRaises(Stop, sessions.reload_on_change)
+        return check.call_count, restart.call_count
+
+    def test_restarts_when_a_file_changes(self):
+        good = SimpleNamespace(returncode=0, stderr="")
+        for path in (self.code, os.path.join(self.static, "page.js")):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_loop([lambda: self.write(path, 2)], [good]), (1, 1))
+                self.write(self.code, 1)
+
+    def test_a_check_that_cannot_start_is_tried_again(self):
+        full = OSError(errno.EMFILE, "Too many open files")
+        good = SimpleNamespace(returncode=0, stderr="")
+        self.assertEqual(self.run_loop([lambda: self.write(self.code, 2), lambda: None], [full, good]), (2, 1))
+
+    def test_broken_code_is_checked_once_per_change(self):
+        bad = SimpleNamespace(returncode=1, stderr="SyntaxError: invalid syntax")
+        self.assertEqual(self.run_loop([lambda: self.write(self.code, 2), lambda: None], [bad]), (1, 0))
+
+    def test_a_folder_that_cannot_be_listed_is_not_a_change(self):
+        full = OSError(errno.EMFILE, "Too many open files")
+        blocks = [patch.object(os, name, side_effect=full) for name in ("listdir", "scandir")]
+        self.addCleanup(patch.stopall)
+        steps = [lambda: [b.start() for b in blocks], lambda: [b.stop() for b in blocks]]
+        self.assertEqual(self.run_loop(steps), (0, 0))
+
+    def test_a_folder_that_cannot_be_listed_at_the_start(self):
+        full = OSError(errno.EMFILE, "Too many open files")
+        block = patch.object(os, "listdir", side_effect=full)
+        self.addCleanup(patch.stopall)
+        block.start()
+        # What changed meanwhile is unknown, so the first readable pass restarts.
+        self.assertEqual(self.run_loop([lambda: None, block.stop], [SimpleNamespace(returncode=0, stderr="")]), (1, 1))
+
+    def test_hidden_files_do_not_restart(self):
+        self.assertEqual(self.run_loop([lambda: self.write(os.path.join(self.static, ".DS_Store"), 2)]), (0, 0))
 
 
 class Overlaps(unittest.TestCase):

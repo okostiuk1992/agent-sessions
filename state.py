@@ -581,13 +581,16 @@ _open_prs = None  # the watcher's latest open_pull_requests(); None until its fi
 
 _prs_today = []  # the PR thread's latest prs_today()
 _snapshot = None  # the watcher's latest all_sessions()
+_scanning = threading.Lock()  # one scan at a time: overlapping ones each run git and use up the open files
 
 
 def snapshot(refresh=False):
     """Every chat as the watcher last saw it: pages read this instead of rescanning."""
     global _snapshot
     if refresh or _snapshot is None:
-        _snapshot = all_sessions()
+        with _scanning:
+            if refresh or _snapshot is None:  # another request may have finished the first scan meanwhile
+                _snapshot = all_sessions()
     return _snapshot
 
 

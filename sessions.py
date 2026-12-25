@@ -4,7 +4,6 @@
 Run: python3 sessions.py   then open http://127.0.0.1:7340
 "Open" starts the session again in Terminal with its own tool, in its folder.
 """
-import glob
 import os
 import signal
 import subprocess
@@ -23,9 +22,14 @@ def reload_on_change():
     """Restart this server when one of its .py files or static/ changes, once
     the new code imports; until then the old code keeps serving."""
     def stamp():
+        # listdir raises when it cannot read a folder; glob would show it as empty, which looks like a change.
         here = os.path.dirname(os.path.abspath(__file__))
-        return {f: os.path.getmtime(f) for f in [*glob.glob(os.path.join(here, "*.py")), *glob.glob(os.path.join(STATIC, "*"))]}
-    last = stamp()
+        files = [os.path.join(here, f) for f in os.listdir(here) if f.endswith(".py")] + [os.path.join(STATIC, f) for f in os.listdir(STATIC)]
+        return {f: os.path.getmtime(f) for f in files if not os.path.basename(f).startswith(".")}
+    try:
+        last = stamp()
+    except OSError:
+        last = None  # what changes meanwhile is unknown: the first readable stamp counts as a change
     while True:
         time.sleep(1)
         try:
@@ -34,13 +38,16 @@ def reload_on_change():
             continue
         if now == last:
             continue
-        last = now
-        check = subprocess.run([sys.executable, "-c", "import sessions"], cwd=os.path.dirname(STATIC), capture_output=True, text=True)
-        if check.returncode:
-            print("reload skipped:", (check.stderr.strip().splitlines() or ["?"])[-1], flush=True)
+        try:
+            check = subprocess.run([sys.executable, "-c", "import sessions"], cwd=os.path.dirname(STATIC), capture_output=True, text=True)
+            if not check.returncode:
+                print("code changed: restarting", flush=True)
+                os.execv(sys.executable, [sys.executable, *sys.argv])
+        except OSError as error:  # such as too many open files: the change still waits, so try again
+            print("reload failed, trying again:", error, flush=True)
             continue
-        print("code changed: restarting", flush=True)
-        os.execv(sys.executable, [sys.executable, *sys.argv])
+        last = now
+        print("reload skipped:", (check.stderr.strip().splitlines() or ["?"])[-1], flush=True)
 
 
 if __name__ == "__main__":

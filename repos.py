@@ -5,16 +5,21 @@ from datetime import datetime
 import re
 import os
 import subprocess
+import threading
 import time
 
 from common import HOME
 
 
-GIT_TTL = 60  # seconds to keep a repository's git status
+GIT_TTL = 60  # seconds to keep a repository's git status, and which repository a folder is in
+
+
+_roots = {}  # folder -> (fetched_at, its repository's root or None)
 
 
 # --- Unpushed work --------------------------------------------------------
-_git_cache = {}  # cwd -> (fetched_at, state or None)
+_git_cache = {}  # repository root -> (fetched_at, state)
+_reading = threading.Lock()  # one thread reads git at a time; the others then find its result
 
 
 GIT_FAILURES = {}  # (folder, command) -> (when, error): git commands that failed, for the health notice
@@ -45,41 +50,61 @@ def repository_root(cwd):
     return root.rstrip("\n") if root else None
 
 
+def _cached_state(cwd):
+    """Whether what is kept about cwd is fresh, and its repository's state (None: not in one)."""
+    at, root = _roots.get(cwd, (0, None))
+    state = None
+    if root:
+        read_at, state = _git_cache.get(root, (0, None))
+        at = min(at, read_at)
+    return time.time() - at < GIT_TTL, state
+
+
 def repo_state(cwd):
     """For the git repository holding cwd: its root, the files with uncommitted
-    changes, and the files changed by commits that are not pushed."""
-    hit = _git_cache.get(cwd)
-    if hit and time.time() - hit[0] < GIT_TTL:
-        return hit[1]
-    state = None
-    root = repository_root(cwd)
-    if root:
-        status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all") or ""
-        dirty = set()
-        entries = iter(status.split("\0"))
-        for entry in entries:
-            if len(entry) <= 3:
-                continue
-            dirty.add(entry[3:])
-            if "R" in entry[:2] or "C" in entry[:2]:
-                next(entries, None)  # Git gives the source path after the destination.
-        # Unpushed: commits on this branch missing from its upstream, or from every remote branch when it has none.
-        upstream = _git(root, "rev-parse", "--abbrev-ref", "@{u}", expected=True)
-        log = ["log", "@{u}..HEAD"] if upstream else ["log", "HEAD", "--not", "--remotes"]
-        commits = _git(root, *log, "--format=%H %ct", "--name-only", expected=not upstream) or ""  # no upstream may mean no commits yet
-        # Newest commit first: a file's first sighting is its latest unpushed commit, whose time is kept.
-        hashes, committed, at = [], {}, 0
-        for line in filter(None, commits.splitlines()):
-            if re.fullmatch(r"[0-9a-f]{40} \d+", line):
-                hashes.append(line)
-                at = int(line.split()[1])
-            else:
-                committed.setdefault(line, at)
-        unpushed = set(committed)
-        branch = (_git(root, "branch", "--show-current") or "").strip()
-        state = {"root": root, "dirty": dirty, "unpushed": unpushed, "committed": committed, "commits": len(hashes), "branch": branch}
-    _git_cache[cwd] = (time.time(), state)
-    return state
+    changes, and the files changed by commits that are not pushed. Folders of
+    one repository share one read."""
+    fresh, state = _cached_state(cwd)
+    if fresh:
+        return state
+    with _reading:
+        fresh, state = _cached_state(cwd)  # another thread may have read it meanwhile
+        if fresh:
+            return state
+        root = repository_root(cwd)  # also before a new status: the repository may be gone
+        _roots[cwd] = (time.time(), root)
+        fresh, state = _cached_state(cwd)  # another folder may have read this repository
+        if not fresh:
+            state = _read_state(root)
+            _git_cache[root] = (time.time(), state)
+        return state
+
+
+def _read_state(root):
+    status = _git(root, "status", "--porcelain", "-z", "--untracked-files=all") or ""
+    dirty = set()
+    entries = iter(status.split("\0"))
+    for entry in entries:
+        if len(entry) <= 3:
+            continue
+        dirty.add(entry[3:])
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(entries, None)  # Git gives the source path after the destination.
+    # Unpushed: commits on this branch missing from its upstream, or from every remote branch when it has none.
+    upstream = _git(root, "rev-parse", "--abbrev-ref", "@{u}", expected=True)
+    log = ["log", "@{u}..HEAD"] if upstream else ["log", "HEAD", "--not", "--remotes"]
+    commits = _git(root, *log, "--format=%H %ct", "--name-only", expected=not upstream) or ""  # no upstream may mean no commits yet
+    # Newest commit first: a file's first sighting is its latest unpushed commit, whose time is kept.
+    hashes, committed, at = [], {}, 0
+    for line in filter(None, commits.splitlines()):
+        if re.fullmatch(r"[0-9a-f]{40} \d+", line):
+            hashes.append(line)
+            at = int(line.split()[1])
+        else:
+            committed.setdefault(line, at)
+    unpushed = set(committed)
+    branch = (_git(root, "branch", "--show-current") or "").strip()
+    return {"root": root, "dirty": dirty, "unpushed": unpushed, "committed": committed, "commits": len(hashes), "branch": branch}
 
 
 @functools.cache
