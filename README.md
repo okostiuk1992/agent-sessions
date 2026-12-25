@@ -82,7 +82,7 @@ In **Settings → Startup**: start the page when you log in (macOS restarts it a
 
 macOS notifications when a chat starts waiting, stalls, is ready for review or overlaps another, when a PR's checks fail or a reviewer asks for changes, and when a data source breaks.
 
-To get them on your phone too, open **Settings** in the sidebar, set an ntfy topic (or make a random one) and subscribe to it in the [ntfy](https://ntfy.sh) app. The settings live in `phone.json` (git-ignored):
+To get them on your phone too, open **Settings** at the top right, set an ntfy topic (or make a random one) and subscribe to it in the [ntfy](https://ntfy.sh) app. The settings live in `phone.json` (git-ignored):
 
 ```json
 {"topic": "a-long-random-name", "server": "https://ntfy.sh", "kinds": ["wait", "pr"], "quiet": ["22:00", "08:00"]}

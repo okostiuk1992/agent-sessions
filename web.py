@@ -686,7 +686,7 @@ ICONS = {
     "menu": "M3 4h18v16H3zM9 4v16",
 }
 SECTIONS = {"Workspace": ("overview", "active", "working", "all", "favorites", "archived"), "Needs attention": ("waiting", "review", "later", "stalled"),
-            "Development": ("work", "overlap", "prs", "worktrees"), "Insights": ("today", "activity", "usage"), "System": ("settings",)}
+            "Development": ("work", "overlap", "prs", "worktrees"), "Insights": ("today", "activity", "usage")}
 
 
 def icon(key):
@@ -708,7 +708,7 @@ def navigation(tabs, group):
             if key not in entries:
                 continue
             label, n = entries[key]
-            url = "/settings" if key == "settings" else f"/?g={key}"
+            url = f"/?g={key}"
             current = " aria-current=page" if key == group else ""
             style = f"'badge b-{key}'" if key in ("waiting", "review", "stalled") and n else "muted"
             count = f" <span class={style}>{n}</span>" if n is not None else ""
@@ -1022,7 +1022,8 @@ Press Shift+R to mark it reviewed. Press Shift+L to review it later.</p></detail
     tally = (f"<span class=tally> ({n}{' safe to remove' if group == 'worktrees' else ''})</span>"
              if group in ("prs", "worktrees", "today") and isinstance(n, int) else "")
     body = f"""<header class=top><a class=brand href=/>Agent Sessions</a><span id=usage>{usage}</span>
-<button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}</header>
+<button id=search-button class=alt aria-keyshortcuts="Meta+k Control+k">Search <kbd>⌘K</kbd></button><span id=live role=status>Live</span>{picker}
+<a id=settings-link href=/settings title=Settings{" aria-current=page" if group == "settings" else ""}>{icon("settings")}<span>Settings</span></a></header>
 <div class=workspace><nav class=tabs aria-label="Navigation" data-version='{page_version}'>
 <button id=menu aria-controls=links aria-label="Toggle navigation">{icon("menu")}</button><div id=links data-available='{available}'>{nav}</div></nav>
 <div id=nav-width class=divider role=separator tabindex=0 aria-orientation=vertical aria-label="Sidebar width"

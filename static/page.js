@@ -609,7 +609,7 @@ async function quickSearch() {
   dialog.showModal();
   quick.value = '';
   quick.focus();
-  const entries = [...byId('links').querySelectorAll('a')].map(a => ['Page',a.title,a.href]);
+  const entries = [...document.querySelectorAll('#links a,#settings-link')].map(a => ['Page',a.title,a.href]);
   const projects = allProjectOptions();
   for (const [path,name] of projects) entries.push(['Project',name,'/',path]);
   let note = 'Loading sessions…';

@@ -186,6 +186,9 @@ article .msg{overflow:auto}
 .filter-panel:not([open]){background:none;border:0;padding:0}.filter-panel:not([open])>summary{padding:0}
 #overlap-help p{color:var(--secondary)}
 #search-button{font-size:13px;padding:7px 10px;color:var(--ink)}
+#settings-link{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:8px;padding:7px 10px;font-size:13px;color:var(--ink);text-decoration:none}
+#settings-link:hover,#settings-link[aria-current]{background:var(--panel);color:var(--link)}
+#settings-link svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 kbd{font:inherit;margin-left:12px;color:var(--muted)}
 dialog{padding:20px;width:min(560px,92vw);max-height:80vh;box-shadow:0 18px 65px #0005}
 dialog::backdrop{background:#0d0e1777}
@@ -256,7 +259,9 @@ dialog::backdrop{background:#0d0e1777}
  .top:has(#proj){display:grid;grid-template-columns:auto minmax(0,1fr) auto}
  .top .brand{grid-column:span 2}
  #live{grid-row:1;grid-column:3;text-align:right}
- #proj{width:100%;max-width:none;grid-column:span 2}
+ #proj{width:100%;max-width:none}
+ #settings-link{min-height:38px}
+ #settings-link span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
  kbd{display:none}
  .bar input,.bar select{min-width:0;max-width:100%}
  #q{min-width:0}

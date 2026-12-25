@@ -330,7 +330,8 @@ class Pages(unittest.TestCase):
         self.assertEqual(page.count("<a href=#"), page.count("<section class='card choices' id=") + 1)  # a tab per section, and the phone hint
         self.assertNotIn("switch", page.split("id=settings")[1].split("</form>")[0])
         self.assertIn("Saved.", page)
-        self.assertIn("href='/settings' aria-current=page", page)  # inside the shared shell, with the sidebar
+        self.assertIn("<a id=settings-link href=/settings title=Settings aria-current=page>", page)  # in the header of the shared shell
+        self.assertNotIn("<strong>System</strong>", page)
         self.assertLess(page.index("id=settings"), page.index("id=results"))  # outside what a live update replaces
         self.assertNotIn("tk", page.split("Access token")[1][:200])  # the token is never shown
         self.assertIn("server must be", alerts.save_phone_settings({**form, "server": ["http://example.com"]}))
